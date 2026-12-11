@@ -35,29 +35,6 @@ const komootPassword = await builder.addParameter(
   },
 );
 
-// Custom domains have to live in the app model. Azure Container Apps replaces
-// the whole ingress block on every deployment, so a hostname bound only with
-// `az containerapp hostname bind` is silently dropped the next time we deploy
-// and the site starts failing TLS until someone rebinds it by hand.
-//
-// Each entry pairs the hostname with the name of an existing managed
-// certificate in the Container Apps environment. Certificates are still
-// created out of band, because Azure has to serve the HTTP/CNAME validation
-// challenge before a certificate exists to reference.
-const webCustomDomains = [
-  {
-    key: 'apex',
-    domain: process.env.WEB_CUSTOM_DOMAIN,
-    certificate: process.env.WEB_CUSTOM_DOMAIN_CERTIFICATE_NAME,
-  },
-  {
-    key: 'www',
-    domain: process.env.WEB_WWW_CUSTOM_DOMAIN,
-    certificate: process.env.WEB_WWW_CUSTOM_DOMAIN_CERTIFICATE_NAME,
-  },
-].filter((entry): entry is { key: string; domain: string; certificate: string } =>
-  Boolean(entry.domain && entry.certificate));
-
 // Replaces the standalone Kotlin App Service at adamratzmancombackend.azurewebsites.net.
 // Deployed with no external ingress: only `api` talks to it, over the Container Apps
 // environment's internal network.
@@ -98,69 +75,61 @@ const api = await builder.addJavaScriptApp(
   '.',
   { runScriptName: 'dev:api' },
 );
-api.withBuildScript('build:api');
-api.withHttpEndpoint({ env: 'PORT', name: 'http' });
-// No external ingress. The API is reached only through nginx in the `web` container,
-// which proxies same-origin `/api` requests to it over the Container Apps internal
-// network. Publishing it externally would expose the Spotify and Komoot proxies on a
-// second, unrestricted hostname that bypasses the site entirely.
-api.withHttpHealthCheck({ path: '/api/health' });
-api.withEnvironment('HOST', '0.0.0.0');
-api.withEnvironment('SPOTIFY_CLIENT_ID', spotifyClientId);
-api.withEnvironment('SPOTIFY_CLIENT_SECRET', spotifyClientSecret);
+await api.withBuildScript('build:api');
+await api.withHttpEndpoint({ env: 'PORT', name: 'http' });
+await api.withHttpHealthCheck({ path: '/api/health' });
+await api.withEnvironment('HOST', '0.0.0.0');
+await api.withEnvironment('SPOTIFY_CLIENT_ID', spotifyClientId);
+await api.withEnvironment('SPOTIFY_CLIENT_SECRET', spotifyClientSecret);
 // Points at the in-cluster activity service rather than an external hostname, so the
 // upstream is now part of the app model instead of an environment variable someone has
 // to remember to set. Resolves to https://activity.internal.${environment-domain}.
-api.withEnvironment('BACKEND_SITE_ORIGIN', activity.getEndpoint('http'));
-api.publishAsPackageScript({ scriptName: 'start:api' });
+await api.withEnvironment('BACKEND_SITE_ORIGIN', activity.getEndpoint('http'));
+await api.publishAsPackageScript({ scriptName: 'start:api' });
 if (isPublishMode) {
+  // The site itself is on Azure Static Web Apps (free tier), which can't proxy `/api`
+  // to a container, so the browser calls this app's own hostname directly. CORS limits
+  // which sites can use it, and services/api/src/protection.ts handles crawlers, rate
+  // limits, and caching now that it's internet-facing.
+  const corsAllowedOrigins = await builder.addParameter(
+    'cors-allowed-origins',
+    {
+      value: process.env.CORS_ALLOWED_ORIGINS
+        ?? 'https://adamratzman.com,https://www.adamratzman.com',
+    },
+  );
+  await api.withEnvironment('CORS_ALLOWED_ORIGINS', corsAllowedOrigins);
+  await api.withExternalHttpEndpoints();
+
   await api.publishAsDockerFile(async (container) => {
     await container
       .withBuildArg('TARGET', 'api-runtime')
       .withEntrypoint('node')
       .withArgs(['--enable-source-maps', 'dist/server.js']);
   });
+
+  // Scale to zero when nobody's using it. The 13.5 TypeScript surface only exposes
+  // minReplicas, so the replica ceiling is set with `az containerapp update
+  // --max-replicas` after each deploy (see README).
+  await api.publishAsAzureContainerApp(async (_infrastructure, containerApp) => {
+    await containerApp.configureScale({ minReplicas: 0 });
+  });
 }
 
-const web = await builder.addViteApp(
-  'web',
-  '.',
-  { runScriptName: 'dev:web' },
-);
-web.withBuildScript('build:web');
-web.withEnvironment('API_HTTP', api.getEndpoint('http'));
-web.withEnvironment('BROWSER', 'none');
-web.withEnvironment('VITE_SPOTIFY_CLIENT_ID', spotifyClientId);
-web.withExternalHttpEndpoints();
-web.waitFor(api);
-if (isPublishMode) {
-  await web.publishAsDockerFile(async (container) => {
-    await container
-      .withBuildArg('TARGET', 'web-runtime')
-      .withEntrypoint('/docker-entrypoint.sh')
-      .withArgs(['nginx', '-g', 'daemon off;']);
-  });
-
-  if (webCustomDomains.length > 0) {
-    const domainParameters = await Promise.all(
-      webCustomDomains.map(async (entry) => ({
-        domain: await builder.addParameter(
-          `web-custom-domain-${entry.key}`,
-          { value: entry.domain },
-        ),
-        certificate: await builder.addParameter(
-          `web-custom-domain-certificate-${entry.key}`,
-          { value: entry.certificate },
-        ),
-      })),
-    );
-
-    await web.publishAsAzureContainerApp(async (_infrastructure, containerApp) => {
-      for (const parameter of domainParameters) {
-        await containerApp.configureCustomDomain(parameter.domain, parameter.certificate);
-      }
-    });
-  }
+// The site is only an Aspire resource in run mode. In production it's a static build
+// on Azure Static Web Apps, deployed outside the AppHost because Aspire has no Static
+// Web Apps publisher (see README). The Vite dev server proxies `/api` to `api`.
+if (!isPublishMode) {
+  const web = await builder.addViteApp(
+    'web',
+    '.',
+    { runScriptName: 'dev:web' },
+  );
+  web.withEnvironment('API_HTTP', api.getEndpoint('http'));
+  web.withEnvironment('BROWSER', 'none');
+  web.withEnvironment('VITE_SPOTIFY_CLIENT_ID', spotifyClientId);
+  web.withExternalHttpEndpoints();
+  web.waitFor(api);
 }
 
 if (isPublishMode) {

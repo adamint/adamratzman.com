@@ -1156,7 +1156,7 @@ describe('Spotify recommendation request lifecycle', () => {
     expect(href).toContain('trackIds=trackOne123');
     expect(href).toContain('trackIds=trackTwo456');
     expect(link).toHaveAttribute('target', '_blank');
-    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer nofollow');
 
     fireEvent.click(link);
     expect(openSpy).not.toHaveBeenCalled();

@@ -1,5 +1,6 @@
 import Fastify from 'fastify';
 import { ApiError, errorResponse } from './errors.js';
+import { readProtectionOptions, registerProtection, type ProtectionOptions } from './protection.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerProxyRoutes, type ProxyDependencies } from './routes/proxies.js';
 import { registerSpotifyRoutes, type SpotifyClientResolver } from './routes/spotify.js';
@@ -79,6 +80,7 @@ function errorResponseForClientStatusCode(statusCode: number) {
 
 export type AppDependencies = Partial<ProxyDependencies> & {
   spotifyFactory?: SpotifyClientFactory;
+  protection?: Partial<ProtectionOptions>;
 };
 
 function isDefaultSpotifyConfigurationError(error: unknown) {
@@ -122,7 +124,9 @@ function createSpotifyClientResolver(
 }
 
 export function buildApp(dependencies: AppDependencies = {}) {
-  const app = Fastify({ logger: true });
+  // Container Apps ingress appends the caller's address to X-Forwarded-For, so trust
+  // exactly one hop. Trusting more would let clients pick their own rate-limit key.
+  const app = Fastify({ logger: true, trustProxy: 1 });
   const proxyDependencies: ProxyDependencies = {
     fetch: dependencies.fetch ?? fetch,
     backendOrigin: dependencies.backendOrigin ?? process.env.BACKEND_SITE_ORIGIN,
@@ -163,6 +167,7 @@ export function buildApp(dependencies: AppDependencies = {}) {
     await reply.code(500).send(errorResponse('internal_error', 'The request could not be completed.'));
   });
 
+  registerProtection(app, { ...readProtectionOptions(), ...dependencies.protection });
   void app.register(registerHealthRoutes);
   void app.register(registerProxyRoutes, proxyDependencies);
   void app.register(registerSpotifyRoutes, { spotifyClientResolver });

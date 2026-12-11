@@ -52,8 +52,11 @@ aspire deploy                   # build images, provision, and deploy to Azure
 `aspire publish` writes the generated Bicep for every resource and touches
 nothing in Azure, which makes it the safe way to review an infrastructure
 change. `aspire deploy` runs the same model end to end: it builds the `api` and
-`web` images, pushes them to the container registry, provisions any missing
+`activity` images, pushes them to the container registry, provisions any missing
 resources, and rolls out new Azure Container Apps revisions.
+
+The frontend isn't part of `aspire deploy`. It's a static build on Azure Static
+Web Apps, deployed separately (see [Frontend](#frontend)).
 
 Both commands read the target from the environment:
 
@@ -67,8 +70,7 @@ Both commands read the target from the environment:
 | `VITE_SPOTIFY_CLIENT_ID` | Spotify client id baked into the frontend |
 | `SPOTIFY_CLIENT_SECRET` | Spotify client secret used by the API |
 | `KOMOOT_EMAIL` / `KOMOOT_PASSWORD` | Komoot credentials for the activity service |
-| `WEB_CUSTOM_DOMAIN` / `WEB_CUSTOM_DOMAIN_CERTIFICATE_NAME` | Apex hostname and its managed certificate |
-| `WEB_WWW_CUSTOM_DOMAIN` / `WEB_WWW_CUSTOM_DOMAIN_CERTIFICATE_NAME` | `www` hostname and its managed certificate |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated origins allowed to call `api` (defaults to the apex and `www` domains) |
 
 Deployment runs as the signed-in Azure CLI user. Aspire's credential has a short
 shell timeout, so if `create-provisioning-context` fails with an authentication
@@ -99,59 +101,61 @@ az containerapp revision restart -n api -g personal-site-rg \
     --query properties.latestRevisionName -o tsv)"
 ```
 
-### Hosting notes
-
-The frontend image serves the built SPA with nginx rather than a static-site
-host, because the SPA needs a filesystem fallback for deep links and a
-same-origin `/api` proxy. Keeping the API same-origin is why the service needs
-no CORS configuration.
-
-`web` is the only container app with external ingress. `api` and `activity` are
-internal, so the Spotify and Komoot proxies are reachable only through nginx and
-not on a second Azure hostname that bypasses the site. `api` was external until
-this was noticed, which meant anyone who found `api.<environment-domain>` could
-spend the Spotify quota directly.
-
-Point nginx at the *fully qualified* internal hostname, never the bare app name.
-Container Apps resolves a bare `api` inside the environment, and it works from
-anything that honours the search domains in `/etc/resolv.conf` — Node does. The
-nginx `resolver` directive does not: it queries the name exactly as written, so
-a bare app name produces `502` on every proxied request. `api.getEndpoint('http')`
-already yields the qualified name, which is the reason to keep the model
-reference rather than hardcoding anything.
-
-Flipping ingress from external to internal needs two deployments. Container Apps
-applies the ingress change to `api` before a new `web` revision is serving, so
-changing both at once leaves the running `web` proxying to a hostname that has
-stopped resolving. Move `web` onto the internal hostname first — it resolves
-while the target is still external — and flip the ingress in a second deploy,
-where the value `web` receives is one it is already using.
-
-Custom domains use Azure's free managed certificates. Those certificates require
-DNS records that resolve directly to Azure, so the `adamratzman.com` records must
-stay unproxied — routing them through an intermediate CNAME such as a Cloudflare
-proxy blocks both issuance and renewal.
-
-Custom domains are declared in the AppHost rather than bound only with
-`az containerapp hostname bind`. Container Apps replaces the entire ingress
-block on every deployment, so a hostname that exists only in Azure is dropped
-the next time you deploy and the site starts failing TLS. Keeping the hostnames
-in the model means `aspire deploy` re-asserts them every time.
-
-Certificates are still created out of band, because Azure has to serve the
-HTTP or CNAME validation challenge before a certificate exists to reference.
-Bind a new hostname once, then set the matching `WEB_*_CUSTOM_DOMAIN` and
-`WEB_*_CUSTOM_DOMAIN_CERTIFICATE_NAME` variables so future deploys keep it:
+`api` scales to zero, but the TypeScript AppHost can only set `minReplicas`, so
+every deploy resets the ceiling to the Container Apps default of 10. Put it back
+after each `aspire deploy`:
 
 ```sh
-az containerapp hostname bind -n web -g personal-site-rg \
-  --hostname adamratzman.com --certificate <certificate-id> \
-  --validation-method HTTP
+az containerapp update -n api -g personal-site-rg --min-replicas 0 --max-replicas 2
 ```
 
-Apex domains validate with `HTTP` and need an `A` record pointing at the
-environment's static IP; subdomains validate with `CNAME`. Both need an
-`asuid` TXT record holding the environment's custom-domain verification ID.
+### Frontend
+
+`apps/web` builds to plain static files and is hosted on Azure Static Web Apps
+(free tier). `apps/web/public/staticwebapp.config.json` handles the deep-link
+fallback to `index.html` and the crawler headers. The free tier can't proxy
+`/api` to a container, so the build bakes in `api`'s own hostname:
+
+```sh
+API_FQDN=$(az containerapp show -n api -g personal-site-rg \
+  --query properties.configuration.ingress.fqdn -o tsv)
+VITE_API_BASE_URL="https://$API_FQDN" npm run build:web
+SWA_TOKEN=$(az staticwebapp secrets list -n adamratzman-web -g personal-site-rg \
+  --query properties.apiKey -o tsv)
+npx @azure/static-web-apps-cli deploy apps/web/dist \
+  --deployment-token "$SWA_TOKEN" --env production
+```
+
+Leave `VITE_API_BASE_URL` unset in dev. The Vite dev server proxies `/api` to
+`api` instead.
+### Hosting notes
+
+The Spotify explorer got crawled hard. Track and artist pages link to each
+other, so there's no end of URLs to find, and in one 30-day window ~2.9M
+requests (mostly Applebot, Reflectionbot, and a distributed scraper with browser
+user agents) ran the `web` container up to $112. A few layers deal with it:
+
+- `robots.txt` disallows `/projects/spotify/` and `/api/`.
+- Spotify pages get `noindex, nofollow` both as an `X-Robots-Tag` header (from
+  Static Web Apps) and as a meta tag, and internal links to them are
+  `rel="nofollow"`.
+- The frontend is static files on Static Web Apps, so crawling the pages costs
+  nothing. Only crawlers that run JavaScript reach `api`.
+- `api` (`services/api/src/protection.ts`) refuses known crawler and HTTP-library
+  user agents on `/api/spotify/*`, rate limits per IP and per replica, and
+  caches successful GETs in memory for 10 minutes.
+- `api` scales to zero with a low replica ceiling, so a crawler that gets past
+  all of that can only cost so much.
+
+`api` has external ingress because the browser calls it directly. CORS only
+allows the site's own origins. If you test the Static Web Apps default hostname
+before DNS moves, add it to `CORS_ALLOWED_ORIGINS`. `activity` stays internal
+and is reached only through `api`'s `/api/komoot` proxy.
+
+Static Web Apps custom domains come with free managed certificates. `www`
+validates with a CNAME to the Static Web Apps default hostname. The apex
+validates with a TXT record and then needs an `ALIAS`/`A` record, depending on
+what the DNS provider supports. The records must stay unproxied, same as before.
 
 ### The activity service
 

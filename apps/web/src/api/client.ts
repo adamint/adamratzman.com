@@ -1,4 +1,5 @@
 import type { ApiErrorResponse } from '@adamratzman/contracts';
+import { apiUrl } from './apiUrl';
 
 const genericErrorMessage = 'Unable to complete the request.';
 
@@ -21,7 +22,7 @@ export async function fetchJson<T>(
 
   let response: Response;
   try {
-    response = await fetch(input, {
+    response = await fetch(typeof input === 'string' ? apiUrl(input) : input, {
       ...init,
       headers,
     });
