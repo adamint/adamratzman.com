@@ -1,4 +1,8 @@
 import '@testing-library/jest-dom/vitest';
+import { setInAppNavigation } from '../src/api/spotifyVisitorGate';
+
+// Tests render routes directly; the first-load visitor gate has its own test.
+setInAppNavigation(true);
 
 HTMLElement.prototype.scrollTo = () => undefined;
 

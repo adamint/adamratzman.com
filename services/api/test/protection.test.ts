@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp, type AppDependencies } from '../src/app.js';
 import type { SpotifyClient } from '../src/spotify/client.js';
+import type { SharedCache, SharedCacheEntry } from '../src/sharedCache.js';
 import { createFakeSpotifyClient } from './helpers.js';
 
 const browserUserAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15';
@@ -89,5 +90,59 @@ describe('API protection', () => {
     expect(allowed.statusCode).toBe(204);
     expect(allowed.headers['access-control-allow-origin']).toBe('https://adamratzman.com');
     expect(denied.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  function createMemorySharedCache(now: () => number) {
+    const entries = new Map<string, SharedCacheEntry>();
+    const sharedCache: SharedCache = {
+      get: async key => Promise.resolve(entries.get(key)),
+      set: async (key, entry) => {
+        entries.set(key, { ...entry, storedAt: now() });
+        return Promise.resolve();
+      },
+    };
+    return { entries, sharedCache };
+  }
+
+  it('serves from the shared cache after a cold start', async () => {
+    const { sharedCache } = createMemorySharedCache(Date.now);
+    const warm = createApp({ sharedCache });
+    expect((await getGenres(warm.app)).statusCode).toBe(200);
+    await new Promise(resolve => setImmediate(resolve));
+
+    const cold = createApp({ sharedCache });
+    const response = await getGenres(cold.app);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['x-cache']).toBe('HIT');
+    expect(cold.spotify.getAvailableGenreSeeds).not.toHaveBeenCalled();
+  });
+
+  it('serves stale entries, then 503s, once the upstream budget is spent', async () => {
+    let now = 0;
+    const { sharedCache } = createMemorySharedCache(() => now);
+    const { app, spotify } = createApp({
+      sharedCache,
+      sharedCacheTtlMs: 1_000,
+      cacheTtlMs: 1_000,
+      upstreamPerMinute: 1,
+      now: () => now,
+    });
+
+    expect((await getGenres(app)).statusCode).toBe(200);
+    await new Promise(resolve => setImmediate(resolve));
+    now = 5_000;
+    const stale = await getGenres(app);
+    const uncached = await app.inject({
+      method: 'GET',
+      url: '/api/spotify/genres',
+      headers: { 'user-agent': browserUserAgent },
+    });
+
+    expect(stale.statusCode).toBe(200);
+    expect(stale.headers['x-cache']).toBe('STALE');
+    expect(uncached.statusCode).toBe(503);
+    expect(uncached.headers['retry-after']).toBeDefined();
+    expect(spotify.getAvailableGenreSeeds).toHaveBeenCalledTimes(1);
   });
 });

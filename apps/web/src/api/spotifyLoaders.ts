@@ -17,6 +17,7 @@ import {
   isSpotifyTrackResponse,
   isSpotifyUserDetails,
 } from './spotifyLoaderValidation';
+import { requireSpotifyVisitor } from './spotifyVisitorGate';
 
 type SpotifyLoaderArgs = Pick<LoaderFunctionArgs, 'params' | 'request'>;
 
@@ -35,6 +36,7 @@ export async function categoriesLoader({ request }: SpotifyLoaderArgs) {
 }
 
 export async function categoryLoader({ params, request }: SpotifyLoaderArgs) {
+  requireSpotifyVisitor(request);
   const categoryId = requireParam(params.categoryId, '/projects/spotify/categories');
   return loadOrReplace<SpotifyCategoryDetailsData>(
     `/api/spotify/categories/${encodeURIComponent(categoryId)}`,
@@ -64,6 +66,7 @@ export async function genresLoader({ request }: SpotifyLoaderArgs) {
 }
 
 export async function artistLoader({ params, request }: SpotifyLoaderArgs) {
+  requireSpotifyVisitor(request);
   const artistId = requireParam(params.artistId, '/projects');
   return loadOrReplace<SpotifyArtistDetailsData>(
     `/api/spotify/artists/${encodeURIComponent(artistId)}`,
@@ -77,6 +80,7 @@ export async function artistLoader({ params, request }: SpotifyLoaderArgs) {
 }
 
 export async function trackLoader({ params, request }: SpotifyLoaderArgs) {
+  requireSpotifyVisitor(request);
   const trackId = requireParam(params.trackId, '/projects');
   const track = await loadOrReplace<SpotifyTrackDetails>(
     `/api/spotify/tracks/${encodeURIComponent(trackId)}`,
@@ -92,6 +96,7 @@ export async function trackLoader({ params, request }: SpotifyLoaderArgs) {
 }
 
 export async function playlistLoader({ params, request }: SpotifyLoaderArgs) {
+  requireSpotifyVisitor(request);
   const playlistId = requireParam(params.playlistId, '/projects');
   const playlist = await loadOrReplace<SpotifyPlaylistDetails>(
     `/api/spotify/playlists/${encodeURIComponent(playlistId)}`,
@@ -107,6 +112,7 @@ export async function playlistLoader({ params, request }: SpotifyLoaderArgs) {
 }
 
 export async function userLoader({ params, request }: SpotifyLoaderArgs) {
+  requireSpotifyVisitor(request);
   const userId = requireParam(params.userId, '/projects');
   const userDetails = await loadOrReplace<SpotifyUserDetailsData>(
     `/api/spotify/users/${encodeURIComponent(userId)}`,

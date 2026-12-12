@@ -43,6 +43,7 @@ describe('route table', () => {
       '/projects/conversion/base-converter',
       '/projects/spotify',
       '/projects/spotify/artists/:artistId',
+      '/projects/spotify/continue',
       '/projects/spotify/callback',
       '/projects/spotify/categories',
       '/projects/spotify/categories/:categoryId',

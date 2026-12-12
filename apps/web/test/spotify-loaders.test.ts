@@ -16,6 +16,7 @@ import {
   trackLoader,
   userLoader,
 } from '../src/api/spotifyLoaders';
+import { setInAppNavigation } from '../src/api/spotifyVisitorGate';
 import { routes } from '../src/router';
 import { renderWithRouter } from './render';
 
@@ -904,6 +905,25 @@ describe('Spotify API loaders', () => {
       expect(response.headers.get('location')).toBe(replacePath);
     },
   );
+
+  it('sends a first-load visitor to the continue prompt without calling the API', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    sessionStorage.clear();
+    setInAppNavigation(false);
+    try {
+      const response = await captureReplace(trackLoader({
+        params: { trackId: 't' },
+        request: new Request('http://localhost/projects/spotify/tracks/t'),
+      }));
+
+      expect(response.headers.get('location'))
+        .toBe('/projects/spotify/continue?to=%2Fprojects%2Fspotify%2Ftracks%2Ft');
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      setInAppNavigation(true);
+    }
+  });
 
   it.each([400, 404])(
     'replaces a category %i response with the category list',

@@ -14,6 +14,7 @@ import {
   trackLoader,
   userLoader,
 } from './api/spotifyLoaders';
+import { setInAppNavigation } from './api/spotifyVisitorGate';
 
 type LazyPageModule = {
   default: ComponentType;
@@ -77,6 +78,7 @@ const appRouteSpecs: AppRouteSpec[] = [
     loader: artistLoader,
     lazy: lazyPage(() => import('./routes/projects/spotify/artists/[artistId]')),
   },
+  { publicPath: '/projects/spotify/continue', lazy: lazyPage(() => import('./routes/projects/spotify/continue')) },
   { publicPath: '/projects/spotify/callback', lazy: lazyPage(() => import('./routes/projects/spotify/callback')) },
   {
     publicPath: '/projects/spotify/categories',
@@ -169,5 +171,19 @@ export const routes: RouteObject[] = [
 ];
 
 export function createAppRouter() {
-  return createBrowserRouter(routes);
+  const router = createBrowserRouter(routes);
+  // Everything after the first page load is an in-app navigation, which the Spotify
+  // visitor gate trusts (see api/spotifyVisitorGate.ts).
+  if (router.state.initialized) {
+    setInAppNavigation(true);
+  } else {
+    const unsubscribe = router.subscribe((state) => {
+      if (state.initialized && state.navigation.state === 'idle') {
+        setInAppNavigation(true);
+        unsubscribe();
+      }
+    });
+  }
+
+  return router;
 }

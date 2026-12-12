@@ -41,6 +41,29 @@ conventions and the deploy workflow without extra setup.
 
 ## Deploy
 
+Production deploys run through one script, so no step gets skipped:
+
+```sh
+deploy/deploy.sh                  # everything below, then binds the custom domains
+deploy/deploy.sh --delete-old-web # also deletes the retired `web` container app
+```
+
+It checks that the subscription is enabled and that every variable in the table
+below is exported, then:
+
+1. Creates the Spotify cache storage account, container, and 30-day cleanup policy
+   if they're missing, and mints a fresh container SAS for `api`.
+2. Creates the Static Web App if it's missing.
+3. Runs `aspire deploy`.
+4. Caps `api` at one replica.
+5. Builds the frontend against `api`'s hostname and deploys it to Static Web Apps.
+6. Smoke checks the site, `robots.txt`, the API, the shared cache, and crawler
+   blocking.
+7. Binds `www` and the apex domain. If DNS isn't pointing at Static Web Apps yet,
+   it prints the records to add instead. Add them and rerun.
+
+The rest of this section explains what the script does underneath.
+
 The AppHost is the single source of truth for the Azure topology, so deployment
 goes through the Aspire CLI rather than a separate pipeline definition.
 
@@ -70,7 +93,8 @@ Both commands read the target from the environment:
 | `VITE_SPOTIFY_CLIENT_ID` | Spotify client id baked into the frontend |
 | `SPOTIFY_CLIENT_SECRET` | Spotify client secret used by the API |
 | `KOMOOT_EMAIL` / `KOMOOT_PASSWORD` | Komoot credentials for the activity service |
-| `CORS_ALLOWED_ORIGINS` | Comma-separated origins allowed to call `api` (defaults to the apex and `www` domains) |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated origins allowed to call `api` (defaults to the apex and `www` domains; the script also adds the Static Web Apps hostname) |
+| `SPOTIFY_CACHE_BLOB_URL` | Container SAS URL for the shared Spotify cache. `deploy/deploy.sh` sets it |
 
 Deployment runs as the signed-in Azure CLI user. Aspire's credential has a short
 shell timeout, so if `create-provisioning-context` fails with an authentication
@@ -102,11 +126,11 @@ az containerapp revision restart -n api -g personal-site-rg \
 ```
 
 `api` scales to zero, but the TypeScript AppHost can only set `minReplicas`, so
-every deploy resets the ceiling to the Container Apps default of 10. Put it back
-after each `aspire deploy`:
+every deploy resets the ceiling to the Container Apps default of 10. The script
+puts it back to one after each `aspire deploy`:
 
 ```sh
-az containerapp update -n api -g personal-site-rg --min-replicas 0 --max-replicas 2
+az containerapp update -n api -g personal-site-rg --min-replicas 0 --max-replicas 1
 ```
 
 ### Frontend
@@ -141,11 +165,26 @@ user agents) ran the `web` container up to $112. A few layers deal with it:
   `rel="nofollow"`.
 - The frontend is static files on Static Web Apps, so crawling the pages costs
   nothing. Only crawlers that run JavaScript reach `api`.
+- Opening a Spotify detail page (artist, track, playlist, user, or category)
+  straight from a link shows a Continue button before anything calls the API.
+  Navigating inside the site skips it. Crawlers render each URL fresh and don't
+  click, so they never get past it
+  (`apps/web/src/api/spotifyVisitorGate.ts`).
 - `api` (`services/api/src/protection.ts`) refuses known crawler and HTTP-library
-  user agents on `/api/spotify/*`, rate limits per IP and per replica, and
-  caches successful GETs in memory for 10 minutes.
-- `api` scales to zero with a low replica ceiling, so a crawler that gets past
-  all of that can only cost so much.
+  user agents on `/api/spotify/*` and rate limits per IP and per replica.
+- Successful GETs are cached in memory for 10 minutes and in Blob Storage for 7
+  days. The Blob cache survives scale-to-zero, so however many IPs a scraper
+  spreads over, each URL reaches Spotify at most once a week.
+- Anything that would reach Spotify spends a hard budget (60 a minute, 3,000 a
+  day). Once it's gone, cached entries are served however old they are, and
+  everything else gets a 503 until the budget refills.
+- `api` scales to zero and is capped at one replica, so traffic can't scale it
+  out.
+
+The one thing none of this stops is requests reaching `api` at all: a rejected
+request still keeps the replica awake. Dropping that traffic before Azure would
+take an edge proxy. Front Door costs too much for this site, and Cloudflare's
+free plan would do it, but it's a new account and a DNS move.
 
 `api` has external ingress because the browser calls it directly. CORS only
 allows the site's own origins. If you test the Static Web Apps default hostname

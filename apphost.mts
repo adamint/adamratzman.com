@@ -99,6 +99,16 @@ if (isPublishMode) {
     },
   );
   await api.withEnvironment('CORS_ALLOWED_ORIGINS', corsAllowedOrigins);
+  // Container SAS URL for the Blob Storage response cache that survives scale-to-zero.
+  // deploy/deploy.sh creates the storage account and mints the SAS on every deploy.
+  const spotifyCacheBlobUrl = await builder.addParameter(
+    'spotify-cache-blob-url',
+    {
+      secret: true,
+      value: process.env.SPOTIFY_CACHE_BLOB_URL,
+    },
+  );
+  await api.withEnvironment('SPOTIFY_CACHE_BLOB_URL', spotifyCacheBlobUrl);
   await api.withExternalHttpEndpoints();
 
   await api.publishAsDockerFile(async (container) => {
