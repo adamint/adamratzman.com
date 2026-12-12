@@ -1,20 +1,9 @@
 import { type ComponentType } from 'react';
 import {
-  Navigate,
   createBrowserRouter,
   type RouteObject,
 } from 'react-router-dom';
 import { AppShell } from './AppShell';
-import {
-  artistLoader,
-  categoriesLoader,
-  categoryLoader,
-  genresLoader,
-  playlistLoader,
-  trackLoader,
-  userLoader,
-} from './api/spotifyLoaders';
-import { setInAppNavigation } from './api/spotifyVisitorGate';
 
 type LazyPageModule = {
   default: ComponentType;
@@ -51,14 +40,6 @@ function createChildRoute({
   } as RouteObject;
 }
 
-export function SpotifyProjectRouteErrorBoundary() {
-  return <Navigate replace to="/projects" />;
-}
-
-export function SpotifyCategoryRouteErrorBoundary() {
-  return <Navigate replace to="/projects/spotify/categories" />;
-}
-
 const appRouteSpecs: AppRouteSpec[] = [
   { publicPath: '/', lazy: lazyPage(() => import('./routes/index')) },
   { publicPath: '/academics', lazy: lazyPage(() => import('./routes/academics')) },
@@ -71,58 +52,6 @@ const appRouteSpecs: AppRouteSpec[] = [
   { publicPath: '/projects/calculator', lazy: lazyPage(() => import('./routes/projects/calculator')) },
   { publicPath: '/projects/character-counter', lazy: lazyPage(() => import('./routes/projects/character-counter')) },
   { publicPath: '/projects/conversion/base-converter', lazy: lazyPage(() => import('./routes/projects/conversion/base-converter')) },
-  { publicPath: '/projects/spotify', element: <Navigate replace to="/projects" /> },
-  {
-    publicPath: '/projects/spotify/artists/:artistId',
-    ErrorBoundary: SpotifyProjectRouteErrorBoundary,
-    loader: artistLoader,
-    lazy: lazyPage(() => import('./routes/projects/spotify/artists/[artistId]')),
-  },
-  { publicPath: '/projects/spotify/continue', lazy: lazyPage(() => import('./routes/projects/spotify/continue')) },
-  { publicPath: '/projects/spotify/callback', lazy: lazyPage(() => import('./routes/projects/spotify/callback')) },
-  {
-    publicPath: '/projects/spotify/categories',
-    ErrorBoundary: SpotifyProjectRouteErrorBoundary,
-    loader: categoriesLoader,
-    lazy: lazyPage(() => import('./routes/projects/spotify/categories')),
-  },
-  {
-    publicPath: '/projects/spotify/categories/:categoryId',
-    ErrorBoundary: SpotifyCategoryRouteErrorBoundary,
-    loader: categoryLoader,
-    lazy: lazyPage(() => import('./routes/projects/spotify/categories/[categoryId]')),
-  },
-  { publicPath: '/projects/spotify/generate-token', lazy: lazyPage(() => import('./routes/projects/spotify/generate-token')) },
-  {
-    publicPath: '/projects/spotify/genres/list',
-    ErrorBoundary: SpotifyProjectRouteErrorBoundary,
-    loader: genresLoader,
-    lazy: lazyPage(() => import('./routes/projects/spotify/genres/list')),
-  },
-  { publicPath: '/projects/spotify/mytop', lazy: lazyPage(() => import('./routes/projects/spotify/mytop')) },
-  {
-    publicPath: '/projects/spotify/playlists/:playlistId',
-    ErrorBoundary: SpotifyProjectRouteErrorBoundary,
-    loader: playlistLoader,
-    lazy: lazyPage(() => import('./routes/projects/spotify/playlists/[playlistId]')),
-  },
-  { publicPath: '/projects/spotify/recommend', lazy: lazyPage(() => import('./routes/projects/spotify/recommend')) },
-  {
-    publicPath: '/projects/spotify/recommend/create-playlist',
-    lazy: lazyPage(() => import('./routes/projects/spotify/recommend/create-playlist')),
-  },
-  {
-    publicPath: '/projects/spotify/tracks/:trackId',
-    ErrorBoundary: SpotifyProjectRouteErrorBoundary,
-    loader: trackLoader,
-    lazy: lazyPage(() => import('./routes/projects/spotify/tracks/[trackId]')),
-  },
-  {
-    publicPath: '/projects/spotify/users/:userId',
-    ErrorBoundary: SpotifyProjectRouteErrorBoundary,
-    loader: userLoader,
-    lazy: lazyPage(() => import('./routes/projects/spotify/users/[userId]')),
-  },
   { publicPath: '*', lazy: lazyPage(() => import('./routes/404')) },
 ];
 
@@ -171,19 +100,5 @@ export const routes: RouteObject[] = [
 ];
 
 export function createAppRouter() {
-  const router = createBrowserRouter(routes);
-  // Everything after the first page load is an in-app navigation, which the Spotify
-  // visitor gate trusts (see api/spotifyVisitorGate.ts).
-  if (router.state.initialized) {
-    setInAppNavigation(true);
-  } else {
-    const unsubscribe = router.subscribe((state) => {
-      if (state.initialized && state.navigation.state === 'idle') {
-        setInAppNavigation(true);
-        unsubscribe();
-      }
-    });
-  }
-
-  return router;
+  return createBrowserRouter(routes);
 }

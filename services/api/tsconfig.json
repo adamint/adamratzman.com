@@ -8,7 +8,7 @@
     "strict": true,
     "skipLibCheck": true,
     "esModuleInterop": true,
-    "types": ["node", "spotify-api"]
+    "types": ["node"]
   },
   "include": ["src/**/*.ts"]
 }

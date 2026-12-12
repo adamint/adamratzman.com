@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Full production deploy: the Spotify cache storage, api/activity through Aspire, the
-# api replica cap, the static frontend on Static Web Apps, and the custom domains.
+# Full production deploy: api/activity through Aspire, the api replica cap, the static frontend on Static Web Apps, and the custom domains.
 # Every step is idempotent, so rerun the whole script rather than individual commands.
 #
 #   deploy/deploy.sh                  # deploy everything
@@ -16,10 +15,7 @@ SUBSCRIPTION_ID="${Azure__SubscriptionId:-edc0dae9-ef90-4866-b762-f8629b7b7981}"
 RESOURCE_GROUP="${Azure__ResourceGroup:-personal-site-rg}"
 SWA_NAME="${SWA_NAME:-adamratzman-web}"
 SWA_LOCATION="${SWA_LOCATION:-eastus2}"
-CACHE_ACCOUNT="${SPOTIFY_CACHE_STORAGE_ACCOUNT:-adamratzmanspotifycache}"
-CACHE_CONTAINER="spotify-cache"
-# One replica means a scraper can't scale api out, and the upstream budget in
-# services/api/src/protection.ts is a true global budget.
+# One replica is plenty for this site, and traffic can't scale api out.
 API_MAX_REPLICAS="${API_MAX_REPLICAS:-1}"
 CF_ZONE_NAME="adamratzman.com"
 APEX_DOMAIN="adamratzman.com"
@@ -63,14 +59,14 @@ for tool in "${tools[@]}"; do
 done
 
 # An unset secret makes Aspire prompt, and the answer overwrites the live value
-# (that is how SPOTIFY_CLIENT_SECRET became "y"). Refuse to start without all of them.
+# (that is how a Spotify secret once became "y"). Refuse to start without all of them.
 missing=()
 for name in Azure__Location AZURE_CONTAINER_REGISTRY_NAME AZURE_APPLICATION_INSIGHTS_NAME \
-  VITE_SPOTIFY_CLIENT_ID SPOTIFY_CLIENT_SECRET KOMOOT_EMAIL KOMOOT_PASSWORD; do
+  KOMOOT_EMAIL KOMOOT_PASSWORD; do
   [[ -n "${!name:-}" ]] || missing+=("$name")
 done
 ((${#missing[@]} == 0)) || die "export these first: ${missing[*]}"
-((${#SPOTIFY_CLIENT_SECRET} > 8)) || die "SPOTIFY_CLIENT_SECRET looks wrong (too short)"
+((${#KOMOOT_PASSWORD} > 3)) || die "KOMOOT_PASSWORD looks wrong (too short)"
 
 az account set -s "$SUBSCRIPTION_ID"
 state=$(az account show --query state -o tsv)
@@ -166,12 +162,11 @@ if $USE_CLOUDFLARE; then
     action: "set_config", action_parameters: {ssl: "strict"}}')"
 
   # The free plan allows one rate limiting rule, matched on path only, counted per IP
-  # per data center over 10 seconds. A page makes a handful of calls (twice that with
-  # CORS preflights), so 30 in 10 seconds only trips on bursts. api's own limits in
-  # protection.ts still apply behind it.
+  # per data center over 10 seconds. The home page makes a couple of api calls, so 30
+  # in 10 seconds only trips on bursts.
   cf_rule http_ratelimit "$(jq -nc '{
-    ref: "adamratzman_spotify_ratelimit", description: "Rate limit /api/spotify/",
-    expression: "(http.request.uri.path contains \"/api/spotify/\")",
+    ref: "adamratzman_api_ratelimit", description: "Rate limit /api/",
+    expression: "(starts_with(http.request.uri.path, \"/api/\"))",
     action: "block",
     ratelimit: {characteristics: ["cf.colo.id", "ip.src"], period: 10,
       requests_per_period: 30, mitigation_timeout: 10}}')"
@@ -184,26 +179,6 @@ fi
 
 # --- Azure ----------------------------------------------------------------------------
 
-step "Ensuring the Spotify cache storage account $CACHE_ACCOUNT"
-if ! az storage account show -n "$CACHE_ACCOUNT" -g "$RESOURCE_GROUP" -o none 2>/dev/null; then
-  # shellcheck disable=SC2154 # required and checked above
-  az storage account create -n "$CACHE_ACCOUNT" -g "$RESOURCE_GROUP" -l "$Azure__Location" \
-    --sku Standard_LRS --kind StorageV2 --access-tier Hot --min-tls-version TLS1_2 \
-    --allow-blob-public-access false -o none
-fi
-cache_key=$(az storage account keys list -n "$CACHE_ACCOUNT" -g "$RESOURCE_GROUP" --query '[0].value' -o tsv)
-az storage container create -n "$CACHE_CONTAINER" --account-name "$CACHE_ACCOUNT" \
-  --account-key "$cache_key" -o none
-# api treats entries older than 7 days as stale and only serves them when the Spotify
-# budget is spent. Past 30 days they're deleted.
-az storage account management-policy create --account-name "$CACHE_ACCOUNT" -g "$RESOURCE_GROUP" -o none \
-  --policy '{"rules":[{"name":"expire-spotify-cache","enabled":true,"type":"Lifecycle","definition":{"filters":{"blobTypes":["blockBlob"],"prefixMatch":["'"$CACHE_CONTAINER"'/"]},"actions":{"baseBlob":{"delete":{"daysAfterModificationGreaterThan":30}}}}}]}'
-sas_expiry=$(date -u -d '+400 days' +%Y-%m-%dT%H:%MZ 2>/dev/null || date -u -v+400d +%Y-%m-%dT%H:%MZ)
-cache_sas=$(az storage container generate-sas -n "$CACHE_CONTAINER" --account-name "$CACHE_ACCOUNT" \
-  --account-key "$cache_key" --permissions rcw --expiry "$sas_expiry" --https-only -o tsv)
-export SPOTIFY_CACHE_BLOB_URL="https://$CACHE_ACCOUNT.blob.core.windows.net/$CACHE_CONTAINER?$cache_sas"
-echo "cache SAS valid until $sas_expiry"
-
 step "Ensuring Static Web App $SWA_NAME exists"
 if ! az staticwebapp show -n "$SWA_NAME" -g "$RESOURCE_GROUP" -o none 2>/dev/null; then
   az staticwebapp create -n "$SWA_NAME" -g "$RESOURCE_GROUP" --sku Free -l "$SWA_LOCATION" -o none
@@ -214,12 +189,6 @@ echo "Static Web Apps host: $SWA_HOST"
 # Include the default hostname so the site works before and during the DNS move.
 export CORS_ALLOWED_ORIGINS="${CORS_ALLOWED_ORIGINS:-https://$APEX_DOMAIN,https://$WWW_DOMAIN,https://$SWA_HOST}"
 echo "CORS_ALLOWED_ORIGINS=$CORS_ALLOWED_ORIGINS"
-# Only trust Cloudflare's client IP header when Cloudflare is the only way in.
-if $USE_CLOUDFLARE; then
-  export CLIENT_IP_HEADER=cf-connecting-ip
-else
-  export CLIENT_IP_HEADER=none
-fi
 
 step "Deploying api and activity with Aspire"
 aspire deploy --non-interactive
@@ -288,8 +257,7 @@ if $USE_CLOUDFLARE; then
   cf_record CNAME "$API_DOMAIN" "$API_FQDN" true
 
   # Only Cloudflare (plus this machine, for the smoke check) may reach api directly,
-  # so scrapers can't go around Bot Fight Mode, the rate limit, or a spoofed
-  # cf-connecting-ip header.
+  # so scrapers can't go around Bot Fight Mode or the rate limit.
   step "Limiting api ingress to Cloudflare's IP ranges"
   cf_ranges=$(curl -sS "$CF_API/ips" | jq -r '.result.ipv4_cidrs[]')
   [[ -n "$cf_ranges" ]] || die "couldn't fetch Cloudflare's IP ranges"
@@ -330,22 +298,18 @@ npx --yes @azure/static-web-apps-cli deploy apps/web/dist \
 
 step "Smoke checking"
 browser_ua='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131 Safari/537.36'
-spotify_url="https://$API_FQDN/api/spotify/categories"
 site=$(curl -s -o /dev/null -w '%{http_code}' "https://$SWA_HOST/")
 robots=$(curl -s "https://$SWA_HOST/robots.txt")
-api=$(curl -s -o /dev/null -w '%{http_code}' --max-time 90 -A "$browser_ua" "$spotify_url")
-sleep 3 # let the background cache write land
-api_cache=$(curl -s -o /dev/null -w '%{http_code} %header{x-cache}' -A "$browser_ua" "$spotify_url")
-bot=$(curl -s -o /dev/null -w '%{http_code}' -A 'Mozilla/5.0 (compatible; Applebot/0.1)' "$spotify_url")
-blobs=$(az storage blob list -c "$CACHE_CONTAINER" --account-name "$CACHE_ACCOUNT" \
-  --account-key "$cache_key" --num-results 5 --query 'length(@)' -o tsv)
-echo "site=$site api=$api api-repeat=[$api_cache] applebot=$bot cache-blobs>=$blobs"
+gone=$(curl -s -o /dev/null -w '%{http_code}' "https://$SWA_HOST/projects/spotify/tracks/x")
+api=$(curl -s -o /dev/null -w '%{http_code}' --max-time 90 "https://$API_FQDN/api/health")
+cors=$(curl -s -o /dev/null -w '%header{access-control-allow-origin}' \
+  -H "Origin: https://$SWA_HOST" "https://$API_FQDN/api/health")
+echo "site=$site robots-ok=$([[ "$robots" == *"Disallow: /projects/spotify/"* ]] && echo yes || echo no) old-spotify-url=$gone api=$api cors=[$cors]"
 [[ "$site" == 200 ]] || die "site returned $site"
 [[ "$robots" == *"Disallow: /projects/spotify/"* ]] || die "robots.txt is missing the Spotify disallow"
+[[ "$gone" == 410 ]] || die "old Spotify URLs return $gone, not 410"
 [[ "$api" == 200 ]] || die "api returned $api"
-[[ "$api_cache" == "200 HIT" ]] || die "repeat api call wasn't a cache hit ($api_cache)"
-[[ "$bot" == 403 ]] || die "api let Applebot through ($bot)"
-((blobs > 0)) || die "nothing was written to the shared cache"
+[[ "$cors" == "https://$SWA_HOST" ]] || die "api didn't allow the site's origin"
 
 if $USE_CLOUDFLARE; then
   # Cloudflare may answer curl with a Bot Fight Mode challenge, which still proves the

@@ -5,10 +5,16 @@
   },
   "routes": [
     {
+      "route": "/projects/spotify",
+      "rewrite": "/gone.html",
+      "statusCode": 410,
+      "headers": { "X-Robots-Tag": "noindex", "Cache-Control": "public, max-age=86400" }
+    },
+    {
       "route": "/projects/spotify/*",
-      "headers": {
-        "X-Robots-Tag": "noindex, nofollow"
-      }
+      "rewrite": "/gone.html",
+      "statusCode": 410,
+      "headers": { "X-Robots-Tag": "noindex", "Cache-Control": "public, max-age=86400" }
     },
     {
       "route": "/assets/*",

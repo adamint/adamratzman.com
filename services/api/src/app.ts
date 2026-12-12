@@ -1,22 +1,12 @@
 import Fastify from 'fastify';
 import { ApiError, errorResponse } from './errors.js';
-import { readProtectionOptions, registerProtection, type ProtectionOptions } from './protection.js';
+import { readAllowedOrigins, registerCors } from './cors.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerProxyRoutes, type ProxyDependencies } from './routes/proxies.js';
-import { registerSpotifyRoutes, type SpotifyClientResolver } from './routes/spotify.js';
-import {
-  SpotifyConfigurationError,
-  createSpotifyClient,
-  type SpotifyClientFactory,
-} from './spotify/client.js';
 
 const fastifyBadRequestErrorCodes = new Set([
   'FST_ERR_CTP_INVALID_JSON_BODY',
   'FST_ERR_VALIDATION',
-]);
-const fastifyInvalidJsonBodyErrorCodes = new Set([
-  'FST_ERR_CTP_EMPTY_JSON_BODY',
-  'FST_ERR_CTP_INVALID_JSON_BODY',
 ]);
 
 const genericClientErrorResponses: Partial<Record<number, { code: string; message: string }>> = {
@@ -65,10 +55,6 @@ function hasFastifyErrorCode(error: unknown, allowedCodes: Set<string>): error i
   );
 }
 
-function isSpotifyRouteUrl(url: string | undefined) {
-  return url?.startsWith('/api/spotify/') ?? false;
-}
-
 function errorResponseForClientStatusCode(statusCode: number) {
   const response = genericClientErrorResponses[statusCode];
   if (response !== undefined) {
@@ -79,59 +65,17 @@ function errorResponseForClientStatusCode(statusCode: number) {
 }
 
 export type AppDependencies = Partial<ProxyDependencies> & {
-  spotifyFactory?: SpotifyClientFactory;
-  protection?: Partial<ProtectionOptions>;
+  allowedOrigins?: string[];
 };
-
-function isDefaultSpotifyConfigurationError(error: unknown) {
-  try {
-    return error instanceof SpotifyConfigurationError;
-  } catch {
-    return false;
-  }
-}
-
-function createSpotifyClientResolver(
-  spotifyFactory: SpotifyClientFactory | undefined,
-): SpotifyClientResolver {
-  if (spotifyFactory === undefined) {
-    return async () => {
-      try {
-        return {
-          kind: 'client' as const,
-          client: await createSpotifyClient(),
-        };
-      } catch (error) {
-        if (isDefaultSpotifyConfigurationError(error)) {
-          return { kind: 'configuration_error' as const };
-        }
-
-        return { kind: 'upstream_error' as const };
-      }
-    };
-  }
-
-  return async () => {
-    try {
-      return {
-        kind: 'client' as const,
-        client: await spotifyFactory(),
-      };
-    } catch {
-      return { kind: 'upstream_error' as const };
-    }
-  };
-}
 
 export function buildApp(dependencies: AppDependencies = {}) {
   // Container Apps ingress appends the caller's address to X-Forwarded-For, so trust
-  // exactly one hop. Trusting more would let clients pick their own rate-limit key.
+  // exactly one hop. Trusting more would let clients pick the address that gets logged.
   const app = Fastify({ logger: true, trustProxy: 1 });
   const proxyDependencies: ProxyDependencies = {
     fetch: dependencies.fetch ?? fetch,
     backendOrigin: dependencies.backendOrigin ?? process.env.BACKEND_SITE_ORIGIN,
   };
-  const spotifyClientResolver = createSpotifyClientResolver(dependencies.spotifyFactory);
 
   app.setNotFoundHandler(async (_request, reply) => {
     await reply.code(404).send(errorResponse('not_found', 'Route not found.'));
@@ -140,15 +84,6 @@ export function buildApp(dependencies: AppDependencies = {}) {
   app.setErrorHandler(async (error, request, reply) => {
     if (error instanceof ApiError) {
       await reply.code(error.statusCode).send(errorResponse(error.code, error.message));
-      return;
-    }
-
-    if (
-      hasFastifyErrorCode(error, fastifyInvalidJsonBodyErrorCodes) &&
-      isSpotifyRouteUrl(request.routeOptions.url) &&
-      isSpotifyRouteUrl(request.url)
-    ) {
-      await reply.code(400).send(errorResponse('invalid_request', 'The request body is invalid.'));
       return;
     }
 
@@ -167,9 +102,8 @@ export function buildApp(dependencies: AppDependencies = {}) {
     await reply.code(500).send(errorResponse('internal_error', 'The request could not be completed.'));
   });
 
-  registerProtection(app, { ...readProtectionOptions(), ...dependencies.protection });
+  registerCors(app, dependencies.allowedOrigins ?? readAllowedOrigins());
   void app.register(registerHealthRoutes);
   void app.register(registerProxyRoutes, proxyDependencies);
-  void app.register(registerSpotifyRoutes, { spotifyClientResolver });
   return app;
 }

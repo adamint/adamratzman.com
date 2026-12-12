@@ -11,8 +11,7 @@ This is my portfolio site, built as an Aspire-orchestrated application:
 ## Run locally
 
 Install Node.js 22 or later, the .NET 10 SDK, npm, and the Aspire CLI. Set
-`SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `KOMOOT_EMAIL`, and
-`KOMOOT_PASSWORD`, then run:
+`KOMOOT_EMAIL` and `KOMOOT_PASSWORD`, then run:
 
 ```sh
 npm install
@@ -29,8 +28,6 @@ npm run lint
 npm test
 npm run build
 ```
-
-The site includes a working Spotify PKCE authorization example.
 
 ## Agents
 
@@ -52,21 +49,19 @@ It checks that the subscription is enabled and that every variable in the table
 below is exported, then:
 
 1. With `CLOUDFLARE_API_TOKEN` set, configures the Cloudflare zone before anything
-   is proxied: per-host SSL modes, the `/api/spotify/` rate limit, and Bot Fight
+   is proxied: per-host SSL modes, the `/api/` rate limit, and Bot Fight
    Mode (see [Cloudflare](#cloudflare)).
-2. Creates the Spotify cache storage account, container, and 30-day cleanup policy
-   if they're missing, and mints a fresh container SAS for `api`.
-3. Creates the Static Web App if it's missing.
-4. Runs `aspire deploy`.
-5. Caps `api` at one replica.
-6. With the token, rebinds `api.adamratzman.com` to `api` and limits `api`'s
+2. Creates the Static Web App if it's missing.
+3. Runs `aspire deploy`.
+4. Caps `api` at one replica.
+5. With the token, rebinds `api.adamratzman.com` to `api` and limits `api`'s
    ingress to Cloudflare's IP ranges. `aspire deploy` drops both, so like the
    replica cap they're reapplied on every run.
-7. Builds the frontend against `api`'s hostname (`api.adamratzman.com` with the
+6. Builds the frontend against `api`'s hostname (`api.adamratzman.com` with the
    token, the Container Apps hostname without) and deploys it to Static Web Apps.
-8. Smoke checks the site, `robots.txt`, the API, the shared cache, crawler
-   blocking, and, with the token, `api` through Cloudflare.
-9. Validates `www` and the apex domain on Static Web Apps with TXT records, so the
+7. Smoke checks the site, `robots.txt`, the 410 on old Spotify URLs, the API and
+   its CORS headers, and, with the token, `api` through Cloudflare.
+8. Validates `www` and the apex domain on Static Web Apps with TXT records, so the
    old site keeps serving until each one is Ready. With the token it writes the
    records, waits, then points each domain at Static Web Apps with the proxy on.
    Without it, it prints the records to add. Add them and rerun.
@@ -99,12 +94,8 @@ Both commands read the target from the environment:
 | `Azure__Location` | Azure region |
 | `AZURE_CONTAINER_REGISTRY_NAME` | Existing registry to reuse |
 | `AZURE_APPLICATION_INSIGHTS_NAME` | Existing App Insights to reuse |
-| `VITE_SPOTIFY_CLIENT_ID` | Spotify client id baked into the frontend |
-| `SPOTIFY_CLIENT_SECRET` | Spotify client secret used by the API |
 | `KOMOOT_EMAIL` / `KOMOOT_PASSWORD` | Komoot credentials for the activity service |
 | `CORS_ALLOWED_ORIGINS` | Comma-separated origins allowed to call `api` (defaults to the apex and `www` domains; the script also adds the Static Web Apps hostname) |
-| `SPOTIFY_CACHE_BLOB_URL` | Container SAS URL for the shared Spotify cache. `deploy/deploy.sh` sets it |
-| `CLIENT_IP_HEADER` | Header `api` reads the visitor's IP from. `deploy/deploy.sh` sets `cf-connecting-ip` behind Cloudflare, `none` otherwise |
 | `CLOUDFLARE_API_TOKEN` | Optional. Lets `deploy/deploy.sh` manage DNS and Cloudflare settings (see [Cloudflare](#cloudflare)) |
 
 Deployment runs as the signed-in Azure CLI user. Aspire's credential has a short
@@ -116,10 +107,10 @@ Export every secret variable before deploying, not just the ones you changed.
 Each is declared as `value: process.env.<NAME>` in the AppHost, so an unset
 variable does not preserve whatever is already live in Azure — Aspire falls back
 to prompting, and the deployment overwrites the running secret with the answer.
-That is how `SPOTIFY_CLIENT_SECRET` reached production as the literal string
-`y`: a prompt got answered as though it were a yes/no confirmation. The failure
-is quiet, because a one-character secret passes validation and only fails later,
-against Spotify.
+That is how the old Spotify client secret once reached production as the literal
+string `y`: a prompt got answered as though it were a yes/no confirmation. The
+failure is quiet, because a one-character secret passes validation and only
+fails later, against the upstream service.
 
 Changing a secret out of band takes two steps, not one. Container Apps injects
 secrets when a container starts, so `az containerapp secret set` alone updates
@@ -130,7 +121,7 @@ active revision instead, then poll until the endpoint recovers:
 
 ```sh
 az containerapp secret set -n api -g personal-site-rg \
-  --secrets spotify-client-secret=<value>
+  --secrets <secret-name>=<value>
 az containerapp revision restart -n api -g personal-site-rg \
   --revision "$(az containerapp show -n api -g personal-site-rg \
     --query properties.latestRevisionName -o tsv)"
@@ -148,8 +139,8 @@ az containerapp update -n api -g personal-site-rg --min-replicas 0 --max-replica
 
 `apps/web` builds to plain static files and is hosted on Azure Static Web Apps
 (free tier). `apps/web/public/staticwebapp.config.json` handles the deep-link
-fallback to `index.html` and the crawler headers. The free tier can't proxy
-`/api` to a container, so the build bakes in `api`'s own hostname,
+fallback to `index.html` and the 410 for retired Spotify URLs. The free tier
+can't proxy `/api` to a container, so the build bakes in `api`'s own hostname,
 `https://api.adamratzman.com` behind Cloudflare:
 
 ```sh
@@ -162,37 +153,24 @@ npx @azure/static-web-apps-cli deploy apps/web/dist \
 
 Leave `VITE_API_BASE_URL` unset in dev. The Vite dev server proxies `/api` to
 `api` instead.
+
 ### Hosting notes
 
-The Spotify explorer got crawled hard. Track and artist pages link to each
-other, so there's no end of URLs to find, and in one 30-day window ~2.9M
-requests (mostly Applebot, Reflectionbot, and a distributed scraper with browser
-user agents) ran the `web` container up to $112. A few layers deal with it:
+The site used to have a Spotify explorer. Its track and artist pages linked to
+each other without end, and in one 30-day window ~2.9M requests (mostly
+Applebot, Reflectionbot, and a distributed scraper with browser user agents) ran
+the `web` container up to $112. It's gone now:
 
-- `robots.txt` disallows `/projects/spotify/` and `/api/`.
-- Spotify pages get `noindex, nofollow` both as an `X-Robots-Tag` header (from
-  Static Web Apps) and as a meta tag, and internal links to them are
-  `rel="nofollow"`.
-- The frontend is static files on Static Web Apps, so crawling the pages costs
-  nothing. Only crawlers that run JavaScript reach `api`.
-- Opening a Spotify detail page (artist, track, playlist, user, or category)
-  straight from a link shows a Continue button before anything calls the API.
-  Navigating inside the site skips it. Crawlers render each URL fresh and don't
-  click, so they never get past it
-  (`apps/web/src/api/spotifyVisitorGate.ts`).
-- `api` (`services/api/src/protection.ts`) refuses known crawler and HTTP-library
-  user agents on `/api/spotify/*` and rate limits per IP and per replica.
-- Successful GETs are cached in memory for 10 minutes and in Blob Storage for 7
-  days. The Blob cache survives scale-to-zero, so however many IPs a scraper
-  spreads over, each URL reaches Spotify at most once a week.
-- Anything that would reach Spotify spends a hard budget (60 a minute, 3,000 a
-  day). Once it's gone, cached entries are served however old they are, and
-  everything else gets a 503 until the budget refills.
+- Every `/projects/spotify` URL returns a static 410 Gone page straight from
+  Static Web Apps (`apps/web/public/staticwebapp.config.json`), so crawlers drop
+  them without waking `api`. `api` has no Spotify endpoints left.
+- `robots.txt` still disallows `/projects/spotify/` and `/api/`.
+- The frontend is static files on Static Web Apps, so crawling pages costs
+  nothing.
 - `api` scales to zero and is capped at one replica, so traffic can't scale it
   out.
-
 - Behind Cloudflare (when the deploy has a token), Bot Fight Mode and a
-  rate limit on `/api/spotify/` drop traffic before it reaches Azure, and `api`
+  rate limit on `/api/` drop traffic before it reaches Azure, and `api`
   only accepts connections from Cloudflare's IP ranges, so nothing can go around
   them. Without that, a request `api` rejects still keeps the replica awake.
 
@@ -225,7 +203,7 @@ Edit.
   script briefly turns the proxy off while it rebinds after each `aspire deploy`.
   That deploy drops the binding, so `api.adamratzman.com` returns 404 for a minute
   or two on every deploy.
-- **Rate limit:** the free plan's one rule, on paths containing `/api/spotify/`,
+- **Rate limit:** the free plan's one rule, on paths starting with `/api/`,
   30 requests per 10 seconds per IP per data center, then a 10-second block.
 - **Bot Fight Mode:** on for the whole zone. It can't be skipped for specific
   traffic, so anything automated that should reach the site needs to look like a

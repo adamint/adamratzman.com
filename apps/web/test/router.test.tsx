@@ -1,24 +1,13 @@
-import { cleanup, screen, waitFor } from '@testing-library/react';
+import { cleanup, screen } from '@testing-library/react';
 import { type ComponentType } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '../src/AppShell';
 import {
   RootRouteErrorBoundary,
   RouterLoadingFallback,
-  SpotifyCategoryRouteErrorBoundary,
-  SpotifyProjectRouteErrorBoundary,
   routePaths,
   routes,
 } from '../src/router';
-import {
-  artistLoader,
-  categoriesLoader,
-  categoryLoader,
-  genresLoader,
-  playlistLoader,
-  trackLoader,
-  userLoader,
-} from '../src/api/spotifyLoaders';
 import { renderWithRouter } from './render';
 
 afterEach(() => {
@@ -41,20 +30,6 @@ describe('route table', () => {
       '/projects/calculator',
       '/projects/character-counter',
       '/projects/conversion/base-converter',
-      '/projects/spotify',
-      '/projects/spotify/artists/:artistId',
-      '/projects/spotify/continue',
-      '/projects/spotify/callback',
-      '/projects/spotify/categories',
-      '/projects/spotify/categories/:categoryId',
-      '/projects/spotify/generate-token',
-      '/projects/spotify/genres/list',
-      '/projects/spotify/mytop',
-      '/projects/spotify/playlists/:playlistId',
-      '/projects/spotify/recommend',
-      '/projects/spotify/recommend/create-playlist',
-      '/projects/spotify/tracks/:trackId',
-      '/projects/spotify/users/:userId',
       '*',
     ]);
   });
@@ -67,28 +42,6 @@ describe('route table', () => {
     expect(rootRoute?.ErrorBoundary).toBe(RootRouteErrorBoundary);
     expect(rootRoute?.HydrateFallback).toBe(RouterLoadingFallback);
   });
-
-  it.each([
-    ['/projects/spotify/artists/:artistId', artistLoader, SpotifyProjectRouteErrorBoundary],
-    ['/projects/spotify/categories', categoriesLoader, SpotifyProjectRouteErrorBoundary],
-    ['/projects/spotify/categories/:categoryId', categoryLoader, SpotifyCategoryRouteErrorBoundary],
-    ['/projects/spotify/genres/list', genresLoader, SpotifyProjectRouteErrorBoundary],
-    ['/projects/spotify/playlists/:playlistId', playlistLoader, SpotifyProjectRouteErrorBoundary],
-    ['/projects/spotify/tracks/:trackId', trackLoader, SpotifyProjectRouteErrorBoundary],
-    ['/projects/spotify/users/:userId', userLoader, SpotifyProjectRouteErrorBoundary],
-  ] as const)(
-    'wires %s to its API loader, child boundary, and lazy page',
-    (publicPath, loader, ErrorBoundary) => {
-    const childRoute = routes[0]?.children?.find(
-      route => route.path === publicPath.slice(1),
-    );
-
-    expect(childRoute?.loader).toBe(loader);
-    expect(childRoute?.ErrorBoundary).toBe(ErrorBoundary);
-    expect(childRoute?.lazy).toBeTypeOf('function');
-    expect(childRoute?.element).toBeUndefined();
-    },
-  );
 });
 
 describe('memory router integration', () => {
@@ -102,17 +55,6 @@ describe('memory router integration', () => {
     })).toBeVisible();
     expect(document.querySelector('#main-content')).toBeInTheDocument();
     expect(screen.getByText('Adam Ratzman - © 2021')).toBeVisible();
-  });
-
-  it('follows the Spotify root redirect', async () => {
-    const { router } = renderWithRouter(routes, {
-      initialEntries: ['/projects/spotify'],
-    });
-
-    await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/projects');
-    });
-    expect(await screen.findByRole('heading', { name: 'Projects' })).toBeVisible();
   });
 
   it('renders the not-found route inside AppShell', async () => {

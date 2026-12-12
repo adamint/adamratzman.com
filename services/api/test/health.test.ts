@@ -60,7 +60,7 @@ describe('API foundation', () => {
     });
   });
 
-  it('preserves non-Spotify empty JSON client errors', async () => {
+  it('preserves empty JSON client errors', async () => {
     const app = buildApp();
     apps.push(app);
 

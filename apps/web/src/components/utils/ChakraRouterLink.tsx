@@ -16,15 +16,11 @@ export const ChakraRouterLink = forwardRef<HTMLAnchorElement, ChakraRouterLinkPr
       : rel;
 
     if (href.startsWith('/') && !href.startsWith('//')) {
-      // Spotify explorer pages link to each other without end, so keep crawlers from following them.
-      const internalRel = href.startsWith('/projects/spotify/')
-        ? mergeRelTokens(safeRel, ['nofollow'])
-        : safeRel;
       return (
         <ChakraLink
           as={RouterLink}
           ref={ref}
-          rel={internalRel}
+          rel={safeRel}
           target={target}
           to={href}
           {...rest}

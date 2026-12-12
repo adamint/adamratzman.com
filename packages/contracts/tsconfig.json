@@ -7,8 +7,7 @@
     "outDir": "dist",
     "rootDir": "src",
     "strict": true,
-    "skipLibCheck": true,
-    "types": ["spotify-api"]
+    "skipLibCheck": true
   },
   "include": ["src/**/*.ts"]
 }

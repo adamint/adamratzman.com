@@ -16,11 +16,6 @@ import { JavaIcon } from '../src/components/icons/JavaIcon';
 import { KotlinIcon } from '../src/components/icons/KotlinIcon';
 import { MicrosoftIcon } from '../src/components/icons/MicrosoftIcon';
 import { ReactIcon } from '../src/components/icons/ReactIcon';
-import { SpotifyArtist } from '../src/components/projects/spotify/views/SpotifyArtist';
-import { SpotifyEpisode } from '../src/components/projects/spotify/views/SpotifyEpisode';
-import { SpotifyPlaylist } from '../src/components/projects/spotify/views/SpotifyPlaylist';
-import { SpotifyTrack } from '../src/components/projects/spotify/views/SpotifyTrack';
-import SpotifyViewAllCategoriesRoute from '../src/routes/projects/spotify/categories';
 import { routes } from '../src/router';
 import { theme } from '../src/theme';
 import { expectNoAxeViolations } from './a11y';
@@ -236,7 +231,6 @@ describe('site shell accessibility', () => {
 
   it.each([
     ['/projects/conversion/base-converter', 'Base converter | Adam Ratzman'],
-    ['/projects/spotify/callback', 'Completing Spotify sign-in | Adam Ratzman'],
   ])('sets accurate route metadata at %s', async (path, expectedTitle) => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     renderWithRouter(routes, { initialEntries: [path] });
@@ -244,18 +238,6 @@ describe('site shell accessibility', () => {
     await waitFor(() => {
       expect(document.title).toBe(expectedTitle);
     });
-  });
-
-  it('names the Spotify callback loading h1', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    renderWithRouter(routes, {
-      initialEntries: ['/projects/spotify/callback'],
-    });
-
-    expect(await screen.findByRole('heading', {
-      level: 1,
-      name: 'Completing Spotify sign-in',
-    })).toBeVisible();
   });
 
   it('names footer links and hides their decorative icons', async () => {
@@ -314,113 +296,6 @@ describe('site shell accessibility', () => {
       })).not.toBeInTheDocument();
     });
     expect(puppyTrigger).toHaveFocus();
-  });
-
-  it('removes decoration from Spotify artwork links but not text links', () => {
-    renderWithRouter([{
-      path: '/',
-      Component: () => (
-        <ChakraProvider theme={theme}>
-          <SpotifyTrack track={{
-            album: {
-              images: [{ url: 'https://example.com/track.jpg' }],
-            },
-            artists: [{
-              id: 'artist',
-              name: 'Track Artist',
-            }],
-            duration_ms: 120_000,
-            id: 'track',
-            name: 'Track Name',
-            popularity: 50,
-            preview_url: null,
-          }} />
-          <SpotifyPlaylist playlist={{
-            description: null,
-            id: 'playlist',
-            images: [{ url: 'https://example.com/playlist.jpg' }],
-            name: 'Playlist Name',
-            owner: {
-              display_name: 'Playlist Owner',
-              id: 'owner',
-            },
-            tracks: {
-              total: 10,
-            },
-          }} />
-          <SpotifyArtist artist={{
-            followers: {
-              total: 1234,
-            },
-            genres: ['indie'],
-            id: 'artist',
-            images: [{ url: 'https://example.com/artist.jpg' }],
-            name: 'Artist Name',
-            popularity: 42,
-          } as unknown as SpotifyApi.ArtistObjectFull} />
-          <SpotifyEpisode episode={{
-            description: 'Episode description',
-            duration_ms: 120_000,
-            external_urls: {
-              spotify: 'https://open.spotify.com/episode/episode',
-            },
-            id: 'episode',
-            images: [{ url: 'https://example.com/episode.jpg' }],
-            name: 'Episode Name',
-            release_date: '2026-08-15',
-            show: {
-              external_urls: {
-                spotify: 'https://open.spotify.com/show/show',
-              },
-              name: 'Example Show',
-            },
-          } as unknown as SpotifyApi.EpisodeObjectFull} />
-        </ChakraProvider>
-      ),
-    }]);
-
-    for (const accessibleName of [
-      'Spotify track preview image',
-      'Spotify playlist preview image',
-      'Spotify artist preview image',
-      'Spotify episode preview image',
-    ]) {
-      const artworkLink = screen.getByRole('img', {
-        name: accessibleName,
-      }).closest('a');
-
-      expect(artworkLink).not.toBeNull();
-      expect(getComputedStyle(artworkLink as HTMLAnchorElement).textDecoration).toBe('none');
-    }
-
-    expect(getComputedStyle(screen.getByRole('link', {
-      name: 'Track Name',
-    })).textDecoration).toBe('underline');
-  });
-
-  it('removes decoration from Spotify category artwork links', async () => {
-    renderWithRouter([{
-      path: '/',
-      loader: () => ({
-        categories: [{
-          icons: [{ url: 'https://example.com/category.jpg' }],
-          id: 'category',
-          name: 'Category Name',
-        }],
-      }),
-      Component: () => (
-        <ChakraProvider theme={theme}>
-          <SpotifyViewAllCategoriesRoute />
-        </ChakraProvider>
-      ),
-    }]);
-
-    const artworkLink = (await screen.findByRole('img', {
-      name: 'Spotify category preview image',
-    })).closest('a');
-
-    expect(artworkLink).not.toBeNull();
-    expect(getComputedStyle(artworkLink as HTMLAnchorElement).textDecoration).toBe('none');
   });
 
   it('has no axe violations in the representative shell', async () => {

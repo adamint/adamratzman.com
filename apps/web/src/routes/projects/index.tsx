@@ -16,25 +16,9 @@ function ProjectsHomeRoute() {
     </ProjectCategory>
 
     <ProjectCategory title='spotify'>
-      <Project title='Generate Spotify OAuth Token'
-               link='/projects/spotify/generate-token'
-               description='Quickly and easily generate a Spotify OAuth Token to use in spotify-web-api-kotlin' />
-
-      <Project title='My Top Tracks and Artists'
-               link='/projects/spotify/mytop'
-               description='See what your short, medium, and long-term Spotify top tracks and artists are' />
-
-      <Project title='Spotify Category List'
-               link='/projects/spotify/categories'
-               description='See all available Spotify categories' />
-
-      <Project title='Spotify Genre List'
-               link='/projects/spotify/genres/list'
-               description='See all available Spotify genres' />
-
-      <Project title='Spotify Playlist Creator'
-               link='/projects/spotify/recommend'
-               description='Allows you to create a Spotify playlist specifically tailored to your tastes' />
+      <Project title='Spotify Web API - Kotlin'
+               link='https://github.com/adamint/spotify-web-api-kotlin'
+               description='My Kotlin library for the Spotify Web, Web Playback, and auth APIs' />
     </ProjectCategory>
 
     <ProjectCategory title='utilities'>

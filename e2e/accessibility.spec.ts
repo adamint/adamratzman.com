@@ -9,12 +9,8 @@ import {
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
-import {
-  installSpotifyFixtures,
-  spotifyFixtureIds,
-  type FixtureColorMode,
-  type SpotifyFixtureState,
-} from './spotify-fixtures';
+
+type FixtureColorMode = 'light' | 'dark';
 
 const desktopProject = 'desktop-chromium';
 const mobileProject = 'mobile-chromium';
@@ -37,14 +33,10 @@ type PublicRoute = {
   expectedPath?: string;
   name: string;
   path: string;
-  settle?: (
-    page: Page,
-    fixtures: SpotifyFixtureState,
-  ) => Promise<void>;
+  settle?: (page: Page) => Promise<void>;
 };
 
 const runtimeIssuesByPage = new WeakMap<Page, RuntimeIssues>();
-const spotifyFixturesByPage = new WeakMap<Page, SpotifyFixtureState>();
 
 const publicRoutes: PublicRoute[] = [
   {
@@ -65,90 +57,6 @@ const publicRoutes: PublicRoute[] = [
   { name: 'calculator', path: '/projects/calculator' },
   { name: 'character counter', path: '/projects/character-counter' },
   { name: 'base converter', path: '/projects/conversion/base-converter' },
-  {
-    expectedPath: '/projects',
-    name: 'Spotify redirect',
-    path: '/projects/spotify',
-  },
-  {
-    name: 'Spotify callback',
-    path: '/projects/spotify/callback',
-    settle: async page => {
-      await expect(page.getByText("If you're not redirected", {
-        exact: false,
-      })).toBeVisible();
-    },
-  },
-  {
-    name: 'Spotify categories',
-    path: '/projects/spotify/categories',
-  },
-  {
-    name: 'Spotify category',
-    path: `/projects/spotify/categories/${spotifyFixtureIds.category}`,
-  },
-  {
-    name: 'Spotify artist',
-    path: `/projects/spotify/artists/${spotifyFixtureIds.artist}`,
-  },
-  {
-    name: 'Spotify generate token',
-    path: '/projects/spotify/generate-token',
-    settle: async page => {
-      await expect(page.locator(
-        'a[href^="https://accounts.spotify.com/authorize"]',
-      )).toBeVisible();
-    },
-  },
-  {
-    name: 'Spotify genres',
-    path: '/projects/spotify/genres/list',
-  },
-  {
-    name: 'Spotify my top',
-    path: '/projects/spotify/mytop',
-    settle: settleSpotifyResults,
-  },
-  {
-    name: 'Spotify playlist',
-    path: `/projects/spotify/playlists/${spotifyFixtureIds.playlist}`,
-    settle: settleSpotifyResults,
-  },
-  {
-    name: 'Spotify recommendations',
-    path: '/projects/spotify/recommend',
-    settle: async (_page, fixtures) => {
-      await expect.poll(() => fixtures.api.seedGenres.calls).toBe(1);
-    },
-  },
-  {
-    name: 'Spotify create playlist',
-    path: [
-      '/projects/spotify/recommend/create-playlist',
-      `?trackIds=${spotifyFixtureIds.trackIds[0]}`,
-      `&trackIds=${spotifyFixtureIds.trackIds[1]}`,
-    ].join(''),
-    settle: async page => {
-      await expect(page.getByRole('button', {
-        exact: true,
-        name: 'Create playlist',
-      })).toBeVisible();
-    },
-  },
-  {
-    name: 'Spotify track',
-    path: `/projects/spotify/tracks/${spotifyFixtureIds.track}`,
-    settle: async page => {
-      await expect(page.locator(
-        'iframe[title="Spotify player preview iframe"]',
-      )).toBeVisible();
-    },
-  },
-  {
-    name: 'Spotify user',
-    path: `/projects/spotify/users/${spotifyFixtureIds.user}`,
-    settle: settleSpotifyResults,
-  },
   {
     name: 'missing page',
     path: '/accessibility-matrix-missing-page',
@@ -209,21 +117,15 @@ test.afterEach(({ page }) => {
     runtimeIssues?.unexpectedAppRequests ?? [],
     'The app made an unexpected deterministic fixture request.',
   ).toEqual([]);
-
-  const spotifyFixtures = spotifyFixturesByPage.get(page);
-  expect(
-    spotifyFixtures?.unexpectedRequests ?? [],
-    'The app made a Spotify request that is not covered by the fixture contract.',
-  ).toEqual([]);
 });
 
 test.describe('public route accessibility matrix', () => {
   for (const colorMode of ['light', 'dark'] as const) {
     for (const route of publicRoutes) {
       test(`${colorMode}: ${route.name}`, async ({ page }) => {
-        const fixtures = await preparePage(page, colorMode);
+        await preparePage(page, colorMode);
 
-        await visitRoute(page, route, fixtures);
+        await visitRoute(page, route);
         await assertRequestedColorMode(page, colorMode);
 
         const main = page.getByRole('main', { name: 'Main content' });
@@ -250,8 +152,8 @@ test.describe('keyboard and interaction proof', () => {
     page,
   }, testInfo) => {
     requireProject(testInfo, desktopProject);
-    const fixtures = await preparePage(page, 'light');
-    await visitRoute(page, publicRoutes[0], fixtures);
+    await preparePage(page, 'light');
+    await visitRoute(page, publicRoutes[0]);
 
     const skipLink = page.getByRole('link', {
       name: 'Skip to main content',
@@ -266,8 +168,8 @@ test.describe('keyboard and interaction proof', () => {
     page,
   }, testInfo) => {
     requireProject(testInfo, mobileProject);
-    const fixtures = await preparePage(page, 'dark');
-    await visitRoute(page, findPublicRoute('projects'), fixtures);
+    await preparePage(page, 'dark');
+    await visitRoute(page, findPublicRoute('projects'));
 
     const openMenu = page.getByRole('button', {
       name: 'Open navigation menu',
@@ -307,8 +209,8 @@ test.describe('keyboard and interaction proof', () => {
     page,
   }, testInfo) => {
     requireProject(testInfo, desktopProject);
-    const fixtures = await preparePage(page, 'light');
-    await visitRoute(page, publicRoutes[0], fixtures);
+    await preparePage(page, 'light');
+    await visitRoute(page, publicRoutes[0]);
 
     const tooltipTrigger = page.getByRole('button', { name: 'Adam Ratzman' });
     await tooltipTrigger.focus();
@@ -331,55 +233,12 @@ test.describe('keyboard and interaction proof', () => {
     await expect(popoverTrigger).toBeFocused();
   });
 
-  test('Spotify paginator announces and owns focus without stealing it', async ({
-    page,
-  }, testInfo) => {
-    requireProject(testInfo, desktopProject);
-    const fixtures = await preparePage(page, 'light');
-    await visitRoute(page, findPublicRoute('Spotify my top'), fixtures);
-
-    const results = page.getByRole('region', { name: 'Spotify results' });
-    const nextPage = page.getByRole('button', { name: 'Next page' });
-    const previousPage = page.getByRole('button', { name: 'Previous page' });
-    const pageSize = page.getByRole('combobox', { name: 'Results per page' });
-    await expect(previousPage).toBeDisabled();
-    await expect(nextPage).toBeEnabled();
-    await expect(pageSize).toHaveValue('10');
-    await expect(page.getByRole('status', {
-      name: 'Page 1 of 3',
-    })).toBeVisible();
-
-    const secondPageGate = fixtures.spotify.topTracks.deferNext();
-    await nextPage.click();
-    await secondPageGate.started;
-    await expect(page.locator('[role="status"]').filter({
-      hasText: 'Loading Spotify results',
-    })).toHaveText('Loading Spotify results');
-    secondPageGate.release();
-    await expect(page.getByRole('status', {
-      name: 'Page 2 of 3',
-    })).toBeVisible();
-    await expect(results).toBeFocused();
-
-    const thirdPageGate = fixtures.spotify.topTracks.deferNext();
-    await page.getByRole('button', { name: 'Next page' }).click();
-    await thirdPageGate.started;
-    const timeRange = page.getByRole('combobox', { name: 'Time Range' });
-    await timeRange.focus();
-    thirdPageGate.release();
-    await expect(page.getByRole('status', {
-      name: 'Page 3 of 3',
-    })).toBeVisible();
-    await expect(timeRange).toBeFocused();
-    expect(fixtures.spotify.topTracks.calls).toBe(3);
-  });
-
   test('interactive console announces output and exit restores focus', async ({
     page,
   }, testInfo) => {
     requireProject(testInfo, desktopProject);
-    const fixtures = await preparePage(page, 'dark');
-    await visitRoute(page, findPublicRoute('projects'), fixtures);
+    await preparePage(page, 'dark');
+    await visitRoute(page, findPublicRoute('projects'));
 
     const openConsole = page.getByRole('button', {
       name: 'Open interactive site console',
@@ -409,187 +268,14 @@ test.describe('keyboard and interaction proof', () => {
     })).toBeFocused();
   });
 
-  test('recommendation combobox supports selection, removal, Escape, and blur', async ({
-    page,
-  }, testInfo) => {
-    requireProject(testInfo, desktopProject);
-    const fixtures = await preparePage(page, 'light');
-    await visitRoute(page, findPublicRoute('Spotify recommendations'), fixtures);
-
-    const combobox = page.getByRole('combobox', {
-      name: 'Spotify tracks, artists, or genres',
-    });
-    await combobox.fill('indie');
-    const listbox = page.getByRole('listbox', {
-      name: 'Spotify search suggestions',
-    });
-    const trackOption = page.getByRole('option', {
-      name: 'Indie Track by Fixture Artist',
-    });
-    await expect(trackOption).toBeVisible();
-    const listboxId = await listbox.getAttribute('id');
-    expect(listboxId).not.toBeNull();
-    await expect(combobox).toHaveAttribute('aria-controls', listboxId ?? '');
-    await expect(combobox).toHaveAttribute('aria-owns', listboxId ?? '');
-    await expect(combobox).toHaveAttribute('aria-expanded', 'true');
-
-    await combobox.press('ArrowDown');
-    await expect(combobox).toHaveAttribute(
-      'aria-activedescendant',
-      await trackOption.getAttribute('id') ?? '',
-    );
-    await combobox.press('Enter');
-
-    const removeTrack = page.getByRole('button', {
-      name: 'Remove Indie Track by Fixture Artist from seeds',
-    });
-    await expect(removeTrack).toBeVisible();
-    await removeTrack.focus();
-    await removeTrack.press('Enter');
-    await expect(combobox).toBeFocused();
-
-    await combobox.fill('indie');
-    await expect(listbox).toBeVisible();
-    await combobox.press('Escape');
-    await expect(combobox).toHaveValue('');
-    await expect(combobox).toHaveAttribute('aria-expanded', 'false');
-    await expect(listbox).toBeHidden();
-
-    await combobox.fill('indie');
-    await expect(listbox).toBeVisible();
-    await page.getByRole('checkbox', { name: 'Acousticness' }).focus();
-    await expect(listbox).toBeHidden();
-  });
-
-  test('track attributes are labelled and keyboard operable', async ({
-    page,
-  }, testInfo) => {
-    requireProject(testInfo, desktopProject);
-    const fixtures = await preparePage(page, 'dark');
-    await visitRoute(page, findPublicRoute('Spotify recommendations'), fixtures);
-
-    const acousticness = page.getByRole('checkbox', {
-      name: 'Acousticness',
-    });
-    await acousticness.focus();
-    await acousticness.press('Space');
-    await expect(acousticness).toBeChecked();
-
-    const mode = page.getByRole('combobox', {
-      name: 'Acousticness tuning mode',
-    });
-    const slider = page.getByRole('slider', {
-      name: 'Acousticness value',
-    });
-    await expect(mode).toHaveValue('target');
-    await mode.focus();
-    await mode.press('m');
-    await expect(mode).toHaveValue('min');
-
-    const initialValue = Number(await slider.getAttribute('aria-valuenow'));
-    await slider.focus();
-    await slider.press('ArrowRight');
-    await expect(slider).toHaveAttribute(
-      'aria-valuenow',
-      String(initialValue + 0.01),
-    );
-  });
-
-  test('playlist creation remains authoritative after Escape closes it', async ({
-    page,
-  }, testInfo) => {
-    requireProject(testInfo, desktopProject);
-    const fixtures = await preparePage(page, 'light');
-    await visitRoute(page, findPublicRoute('Spotify create playlist'), fixtures);
-
-    const trigger = page.getByRole('button', {
-      exact: true,
-      name: 'Create playlist',
-    });
-    await trigger.click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible();
-    await page.getByLabel('Playlist name').fill('Deferred accessibility playlist');
-
-    const createGate = fixtures.spotify.createPlaylist.deferNext();
-    await page.getByRole('button', {
-      exact: true,
-      name: 'Create Playlist',
-    }).click();
-    await createGate.started;
-
-    await page.keyboard.press('Escape');
-    await expect(dialog).toBeHidden();
-    await expect(trigger).toBeFocused();
-    createGate.release();
-
-    await expect(page.getByText('Successfully created playlist.')).toBeVisible();
-    await expect.poll(() => page.evaluate(() => (
-      sessionStorage.getItem('spotify_pending_playlist')
-    ))).toBeNull();
-    expect(fixtures.spotify.createPlaylist.calls).toBe(1);
-    expect(fixtures.spotify.replaceTracks.calls).toBe(1);
-  });
-
-  test('playlist overlay close preserves recoverable replacement retry', async ({
-    page,
-  }, testInfo) => {
-    requireProject(testInfo, desktopProject);
-    const fixtures = await preparePage(page, 'dark');
-    await visitRoute(page, findPublicRoute('Spotify create playlist'), fixtures);
-
-    const trigger = page.getByRole('button', {
-      exact: true,
-      name: 'Create playlist',
-    });
-    await trigger.click();
-    await page.getByLabel('Playlist name').fill('Recoverable accessibility playlist');
-
-    const replacementGate = fixtures.spotify.replaceTracks.deferNext();
-    fixtures.spotify.replaceTracks.failNext();
-    allowConsoleError(
-      page,
-      /^Failed to load resource: the server responded with a status of 500 \(Internal Server Error\)$/u,
-    );
-    await page.getByRole('button', {
-      exact: true,
-      name: 'Create Playlist',
-    }).click();
-    await replacementGate.started;
-
-    await page.locator('.chakra-modal__content-container').click({
-      position: { x: 5, y: 5 },
-    });
-    await expect(page.getByRole('dialog')).toBeHidden();
-    await expect(trigger).toBeFocused();
-    replacementGate.release();
-    await expect.poll(() => page.evaluate(() => (
-      sessionStorage.getItem('spotify_pending_playlist')
-    ))).toContain(spotifyFixtureIds.createdPlaylist);
-
-    await trigger.click();
-    await expect(page.getByRole('alert').filter({
-      hasText: 'Your playlist was created, but its tracks are not confirmed.',
-    })).toBeVisible();
-    const retry = page.getByRole('button', { name: 'Retry adding tracks' });
-    await retry.focus();
-    await retry.press('Enter');
-
-    await expect(page.getByText('Successfully created playlist.')).toBeVisible();
-    await expect.poll(() => page.evaluate(() => (
-      sessionStorage.getItem('spotify_pending_playlist')
-    ))).toBeNull();
-    expect(fixtures.spotify.createPlaylist.calls).toBe(1);
-    expect(fixtures.spotify.replaceTracks.calls).toBe(2);
-  });
 });
 
 test.describe('open widget axe proof', () => {
   for (const colorMode of ['light', 'dark'] as const) {
     test(`${colorMode}: transient widgets`, async ({ page }, testInfo) => {
       requireProject(testInfo, desktopProject);
-      const fixtures = await preparePage(page, colorMode);
-      await visitRoute(page, publicRoutes[0], fixtures);
+      await preparePage(page, colorMode);
+      await visitRoute(page, publicRoutes[0]);
 
       const tooltipTrigger = page.getByRole('button', { name: 'Adam Ratzman' });
       await tooltipTrigger.focus();
@@ -622,68 +308,9 @@ test.describe('open widget axe proof', () => {
         name: 'Close interactive site console',
       }).click();
 
-      await visitRoute(
-        page,
-        findPublicRoute('Spotify recommendations'),
-        fixtures,
-      );
-      const combobox = page.getByRole('combobox', {
-        name: 'Spotify tracks, artists, or genres',
-      });
-      await combobox.fill('indie');
-      await expect(page.getByRole('listbox', {
-        name: 'Spotify search suggestions',
-      })).toBeVisible();
-      const acousticness = page.getByRole('checkbox', { name: 'Acousticness' });
-      await acousticness.focus();
-      await acousticness.press('Space');
-      await combobox.fill('indie');
-      await assertNoSeriousAxeViolations(
-        page,
-        `${colorMode} open recommendations`,
-      );
-
-      await visitRoute(
-        page,
-        findPublicRoute('Spotify create playlist'),
-        fixtures,
-      );
-      const spotifyLogout = page.getByRole('button', {
-        name: 'Log out of Spotify',
-      });
-      await spotifyLogout.hover();
-      await assertNoSeriousAxeViolations(
-        page,
-        `${colorMode} hovered Spotify logout`,
-      );
-      await page.mouse.move(0, 0);
-
-      await page.getByRole('button', {
-        exact: true,
-        name: 'Create playlist',
-      }).click();
-      const playlistDialog = page.getByRole('dialog');
-      await expect(playlistDialog).toBeVisible();
-      await expect(playlistDialog).toHaveCSS('opacity', '1');
-      await assertNoSeriousAxeViolations(page, `${colorMode} open modal`);
     });
   }
 
-  test('dark: unauthenticated Spotify login hover', async ({
-    page,
-  }, testInfo) => {
-    requireProject(testInfo, desktopProject);
-    await preparePage(page, 'dark', false);
-    await page.goto('/projects/spotify/mytop');
-
-    const login = page.getByRole('button', { name: 'Log in with Spotify' });
-    await expect(login).toBeVisible();
-    await login.hover();
-    await assertNoSeriousAxeViolations(
-      page,
-      'dark hovered unauthenticated Spotify login',
-    );
-  });
 });
 
 test.describe('320px reflow proof', () => {
@@ -712,30 +339,14 @@ test.describe('320px reflow proof', () => {
       focus: page => page.getByRole('textbox', { name: 'Number to convert' }),
       routeName: 'base converter',
     },
-    {
-      colorMode: 'light',
-      focus: page => page.getByRole('link', { name: 'Indie' }).first(),
-      routeName: 'Spotify categories',
-    },
-    {
-      colorMode: 'dark',
-      focus: page => page.getByRole('combobox', {
-        name: 'Spotify tracks, artists, or genres',
-      }),
-      routeName: 'Spotify recommendations',
-    },
   ];
 
   for (const reflowRoute of reflowRoutes) {
     test(reflowRoute.routeName, async ({ page }, testInfo) => {
       requireProject(testInfo, desktopProject);
       await page.setViewportSize({ height: 900, width: 320 });
-      const fixtures = await preparePage(page, reflowRoute.colorMode);
-      await visitRoute(
-        page,
-        findPublicRoute(reflowRoute.routeName),
-        fixtures,
-      );
+      await preparePage(page, reflowRoute.colorMode);
+      await visitRoute(page, findPublicRoute(reflowRoute.routeName));
 
       const control = reflowRoute.focus(page);
       await assertFocusedControlIsNotClipped(page, control);
@@ -743,50 +354,20 @@ test.describe('320px reflow proof', () => {
     });
   }
 
-  test('Spotify create playlist modal and console layering', async ({
-    page,
-  }, testInfo) => {
-    requireProject(testInfo, desktopProject);
-    await page.setViewportSize({ height: 900, width: 320 });
-    const fixtures = await preparePage(page, 'light');
-    await visitRoute(page, findPublicRoute('Spotify create playlist'), fixtures);
-
-    await expect.poll(() => page.evaluate(() => (
-      window.matchMedia('(min-width: 48em)').matches
-    ))).toBe(false);
-    await expect(page.getByRole('button', {
-      name: 'Open interactive site console',
-    })).toHaveCount(0);
-    await expect(page.getByRole('region', {
-      name: 'Interactive site console',
-    })).toHaveCount(0);
-
-    await page.getByRole('button', {
-      exact: true,
-      name: 'Create playlist',
-    }).click();
-    const playlistName = page.getByLabel('Playlist name');
-    await assertFocusedControlIsNotClipped(page, playlistName);
-    await assertControlIsTopmost(page, playlistName);
-    await assertNoHorizontalOverflow(page);
-  });
 });
 
 async function preparePage(
   page: Page,
   colorMode: FixtureColorMode,
-  authenticated = true,
 ) {
   await page.emulateMedia({
     colorScheme: colorMode,
     reducedMotion: 'reduce',
   });
-  const spotifyFixtures = await installSpotifyFixtures(page, {
-    authenticated,
-    colorMode,
-    consoleOpen: false,
-  });
-  spotifyFixturesByPage.set(page, spotifyFixtures);
+  await page.addInitScript((mode) => {
+    localStorage.setItem('chakra-ui-color-mode', mode);
+    localStorage.setItem('show_console', 'false');
+  }, colorMode);
 
   await page.route('**/api/komoot/**', async route => {
     const url = new URL(route.request().url());
@@ -869,30 +450,18 @@ async function preparePage(
       status: 200,
     });
   });
-
-  return spotifyFixtures;
 }
 
 async function visitRoute(
   page: Page,
   route: PublicRoute,
-  fixtures: SpotifyFixtureState,
 ) {
   await page.goto(route.path, { waitUntil: 'domcontentloaded' });
   await expect.poll(() => new URL(page.url()).pathname).toBe(
     route.expectedPath ?? route.path.split('?')[0],
   );
-  await route.settle?.(page, fixtures);
+  await route.settle?.(page);
   await expect(page.locator('main h1')).toHaveCount(1);
-}
-
-async function settleSpotifyResults(page: Page) {
-  await expect(page.getByRole('region', {
-    name: 'Spotify results',
-  })).toBeVisible();
-  await expect(page.getByRole('status', {
-    name: /Page 1 of \d+/u,
-  })).toBeVisible();
 }
 
 async function assertRequestedColorMode(
@@ -969,19 +538,6 @@ async function assertFocusedControlIsNotClipped(
   expect(geometry.bottom).toBeLessThanOrEqual(geometry.viewportHeight);
 }
 
-async function assertControlIsTopmost(page: Page, control: Locator) {
-  const isTopmost = await control.evaluate(element => {
-    const rect = element.getBoundingClientRect();
-    const topmost = document.elementFromPoint(
-      rect.left + rect.width / 2,
-      rect.top + rect.height / 2,
-    );
-    return topmost === element
-      || (topmost !== null && element.contains(topmost));
-  });
-  expect(isTopmost).toBe(true);
-}
-
 function findPublicRoute(name: string) {
   const route = publicRoutes.find(candidate => candidate.name === name);
   if (!route) throw new Error(`Unknown public route fixture: ${name}`);
@@ -992,12 +548,7 @@ function normalizeRouterPath(path: string) {
   const pathname = new URL(path, 'http://accessibility.test').pathname;
   if (pathname === '/accessibility-matrix-missing-page') return '*';
 
-  return pathname
-    .replace(spotifyFixtureIds.artist, ':artistId')
-    .replace(spotifyFixtureIds.category, ':categoryId')
-    .replace(spotifyFixtureIds.playlist, ':playlistId')
-    .replace(spotifyFixtureIds.track, ':trackId')
-    .replace(spotifyFixtureIds.user, ':userId');
+  return pathname;
 }
 
 function readPublicRouterPaths() {
@@ -1035,14 +586,6 @@ function requireProject(testInfo: TestInfo, projectName: string) {
     testInfo.project.name !== projectName,
     `This proof targets ${projectName}.`,
   );
-}
-
-function allowConsoleError(page: Page, pattern: RegExp) {
-  const runtimeIssues = runtimeIssuesByPage.get(page);
-  if (!runtimeIssues) {
-    throw new Error('Runtime monitoring must be installed before allowing errors.');
-  }
-  runtimeIssues.expectedConsoleErrors.push(pattern);
 }
 
 function failUnexpectedAppRequest(

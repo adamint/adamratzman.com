@@ -13,14 +13,6 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
-  },
-  "dependencies": {
-    "@types/spotify-api": "0.0.26",
-    "zod": "4.4.3"
-  },
-  "devDependencies": {
-    "vitest": "4.1.10"
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   }
 }
