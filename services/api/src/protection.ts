@@ -16,6 +16,10 @@ import { createBlobSharedCache, type SharedCache, type SharedCacheEntry } from '
 
 export type ProtectionOptions = {
   allowedOrigins: string[];
+  // Header holding the real client IP, set when the only way in is a proxy that
+  // overwrites it (Cloudflare's cf-connecting-ip, with api ingress limited to
+  // Cloudflare's ranges). Otherwise every visitor behind one edge shares a bucket.
+  clientIpHeader: string | undefined;
   perIpLimit: number;
   globalLimit: number;
   windowMs: number;
@@ -43,11 +47,13 @@ const dayMs = 24 * 60 * minuteMs;
 
 export function readProtectionOptions(environment = process.env): ProtectionOptions {
   const sharedCacheUrl = environment.SPOTIFY_CACHE_BLOB_URL?.trim();
+  const clientIpHeader = environment.CLIENT_IP_HEADER?.trim().toLowerCase();
   return {
     allowedOrigins: (environment.CORS_ALLOWED_ORIGINS ?? '')
       .split(',')
       .map(origin => origin.trim().replace(/\/+$/u, ''))
       .filter(Boolean),
+    clientIpHeader: clientIpHeader && clientIpHeader !== 'none' ? clientIpHeader : undefined,
     perIpLimit: 120,
     globalLimit: 1200,
     windowMs: minuteMs,
@@ -170,7 +176,9 @@ export function registerProtection(app: FastifyInstance, options: ProtectionOpti
       return reply.code(403).send(errorResponse('forbidden', 'The request is not allowed.'));
     }
 
-    const retryAfterSeconds = takeRateLimitSlot(request.ip);
+    const forwardedIp = options.clientIpHeader ? request.headers[options.clientIpHeader] : undefined;
+    const clientIp = typeof forwardedIp === 'string' && forwardedIp.trim() ? forwardedIp.trim() : request.ip;
+    const retryAfterSeconds = takeRateLimitSlot(clientIp);
     if (retryAfterSeconds !== undefined) {
       reply.header('retry-after', String(retryAfterSeconds));
       return reply.code(429).send(errorResponse('too_many_requests', 'Too many requests.'));

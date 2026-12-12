@@ -73,6 +73,23 @@ describe('API protection', () => {
     expect(statuses).toEqual([200, 200, 429]);
   });
 
+  it('counts per-IP budgets by the trusted client IP header', async () => {
+    const { app } = createApp({ perIpLimit: 1, clientIpHeader: 'cf-connecting-ip' });
+    const fromVisitor = (ip: string) => app.inject({
+      method: 'GET',
+      url: '/api/spotify/getAvailableGenreSeeds',
+      headers: { 'user-agent': browserUserAgent, 'cf-connecting-ip': ip },
+    });
+
+    const statuses = [
+      (await fromVisitor('203.0.113.1')).statusCode,
+      (await fromVisitor('203.0.113.2')).statusCode,
+      (await fromVisitor('203.0.113.1')).statusCode,
+    ];
+
+    expect(statuses).toEqual([200, 200, 429]);
+  });
+
   it('answers CORS preflight only for allowed origins', async () => {
     const { app } = createApp({ allowedOrigins: ['https://adamratzman.com'] });
 

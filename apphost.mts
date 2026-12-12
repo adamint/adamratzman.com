@@ -99,6 +99,13 @@ if (isPublishMode) {
     },
   );
   await api.withEnvironment('CORS_ALLOWED_ORIGINS', corsAllowedOrigins);
+  // `cf-connecting-ip` once api is behind Cloudflare and its ingress only accepts
+  // Cloudflare's ranges (deploy/deploy.sh does both), so per-IP limits see real visitors.
+  const clientIpHeader = await builder.addParameter(
+    'client-ip-header',
+    { value: process.env.CLIENT_IP_HEADER ?? 'none' },
+  );
+  await api.withEnvironment('CLIENT_IP_HEADER', clientIpHeader);
   // Container SAS URL for the Blob Storage response cache that survives scale-to-zero.
   // deploy/deploy.sh creates the storage account and mints the SAS on every deploy.
   const spotifyCacheBlobUrl = await builder.addParameter(

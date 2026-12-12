@@ -51,16 +51,25 @@ deploy/deploy.sh --delete-old-web # also deletes the retired `web` container app
 It checks that the subscription is enabled and that every variable in the table
 below is exported, then:
 
-1. Creates the Spotify cache storage account, container, and 30-day cleanup policy
+1. With `CLOUDFLARE_API_TOKEN` set, configures the Cloudflare zone before anything
+   is proxied: per-host SSL modes, the `/api/spotify/` rate limit, and Bot Fight
+   Mode (see [Cloudflare](#cloudflare)).
+2. Creates the Spotify cache storage account, container, and 30-day cleanup policy
    if they're missing, and mints a fresh container SAS for `api`.
-2. Creates the Static Web App if it's missing.
-3. Runs `aspire deploy`.
-4. Caps `api` at one replica.
-5. Builds the frontend against `api`'s hostname and deploys it to Static Web Apps.
-6. Smoke checks the site, `robots.txt`, the API, the shared cache, and crawler
-   blocking.
-7. Binds `www` and the apex domain. If DNS isn't pointing at Static Web Apps yet,
-   it prints the records to add instead. Add them and rerun.
+3. Creates the Static Web App if it's missing.
+4. Runs `aspire deploy`.
+5. Caps `api` at one replica.
+6. With the token, rebinds `api.adamratzman.com` to `api` and limits `api`'s
+   ingress to Cloudflare's IP ranges. `aspire deploy` drops both, so like the
+   replica cap they're reapplied on every run.
+7. Builds the frontend against `api`'s hostname (`api.adamratzman.com` with the
+   token, the Container Apps hostname without) and deploys it to Static Web Apps.
+8. Smoke checks the site, `robots.txt`, the API, the shared cache, crawler
+   blocking, and, with the token, `api` through Cloudflare.
+9. Validates `www` and the apex domain on Static Web Apps with TXT records, so the
+   old site keeps serving until each one is Ready. With the token it writes the
+   records, waits, then points each domain at Static Web Apps with the proxy on.
+   Without it, it prints the records to add. Add them and rerun.
 
 The rest of this section explains what the script does underneath.
 
@@ -95,6 +104,8 @@ Both commands read the target from the environment:
 | `KOMOOT_EMAIL` / `KOMOOT_PASSWORD` | Komoot credentials for the activity service |
 | `CORS_ALLOWED_ORIGINS` | Comma-separated origins allowed to call `api` (defaults to the apex and `www` domains; the script also adds the Static Web Apps hostname) |
 | `SPOTIFY_CACHE_BLOB_URL` | Container SAS URL for the shared Spotify cache. `deploy/deploy.sh` sets it |
+| `CLIENT_IP_HEADER` | Header `api` reads the visitor's IP from. `deploy/deploy.sh` sets `cf-connecting-ip` behind Cloudflare, `none` otherwise |
+| `CLOUDFLARE_API_TOKEN` | Optional. Lets `deploy/deploy.sh` manage DNS and Cloudflare settings (see [Cloudflare](#cloudflare)) |
 
 Deployment runs as the signed-in Azure CLI user. Aspire's credential has a short
 shell timeout, so if `create-provisioning-context` fails with an authentication
@@ -138,12 +149,11 @@ az containerapp update -n api -g personal-site-rg --min-replicas 0 --max-replica
 `apps/web` builds to plain static files and is hosted on Azure Static Web Apps
 (free tier). `apps/web/public/staticwebapp.config.json` handles the deep-link
 fallback to `index.html` and the crawler headers. The free tier can't proxy
-`/api` to a container, so the build bakes in `api`'s own hostname:
+`/api` to a container, so the build bakes in `api`'s own hostname,
+`https://api.adamratzman.com` behind Cloudflare:
 
 ```sh
-API_FQDN=$(az containerapp show -n api -g personal-site-rg \
-  --query properties.configuration.ingress.fqdn -o tsv)
-VITE_API_BASE_URL="https://$API_FQDN" npm run build:web
+VITE_API_BASE_URL="https://api.adamratzman.com" npm run build:web
 SWA_TOKEN=$(az staticwebapp secrets list -n adamratzman-web -g personal-site-rg \
   --query properties.apiKey -o tsv)
 npx @azure/static-web-apps-cli deploy apps/web/dist \
@@ -181,20 +191,51 @@ user agents) ran the `web` container up to $112. A few layers deal with it:
 - `api` scales to zero and is capped at one replica, so traffic can't scale it
   out.
 
-The one thing none of this stops is requests reaching `api` at all: a rejected
-request still keeps the replica awake. Dropping that traffic before Azure would
-take an edge proxy. Front Door costs too much for this site, and Cloudflare's
-free plan would do it, but it's a new account and a DNS move.
+- Behind Cloudflare (when the deploy has a token), Bot Fight Mode and a
+  rate limit on `/api/spotify/` drop traffic before it reaches Azure, and `api`
+  only accepts connections from Cloudflare's IP ranges, so nothing can go around
+  them. Without that, a request `api` rejects still keeps the replica awake.
 
 `api` has external ingress because the browser calls it directly. CORS only
-allows the site's own origins. If you test the Static Web Apps default hostname
-before DNS moves, add it to `CORS_ALLOWED_ORIGINS`. `activity` stays internal
-and is reached only through `api`'s `/api/komoot` proxy.
+allows the site's own origins, plus the Static Web Apps default hostname, which
+the script adds. `activity` stays internal and is reached only through `api`'s
+`/api/komoot` proxy.
 
-Static Web Apps custom domains come with free managed certificates. `www`
-validates with a CNAME to the Static Web Apps default hostname. The apex
-validates with a TXT record and then needs an `ALIAS`/`A` record, depending on
-what the DNS provider supports. The records must stay unproxied, same as before.
+### Cloudflare
+
+DNS for `adamratzman.com` is on Cloudflare (free plan). With
+`CLOUDFLARE_API_TOKEN` exported, `deploy/deploy.sh` manages everything there. The
+token needs these permissions on the `adamratzman.com` zone: Zone Read, DNS Edit,
+Config Rules Edit, Zone WAF Edit, Bot Management Edit, and SSL and Certificates
+Edit.
+
+- **Site (apex and `www`):** proxied CNAMEs to the Static Web Apps default
+  hostname (Cloudflare flattens the apex). Static Web Apps validates them with
+  `_dnsauth` TXT records, and the proxy only goes on once a domain is Ready,
+  because a proxied record hides where it points. Static Web Apps renews its
+  certificate by checking the domain resolves to it, which a proxied record
+  doesn't, so a configuration rule sets SSL to Full for these hosts. A lapsed
+  certificate stays encrypted instead of becoming a 526. The script prints each
+  origin certificate's expiry date.
+- **`api.adamratzman.com`:** a proxied CNAME to `api`'s Container Apps hostname,
+  with an `asuid` TXT record for domain verification. Managed certificates can't
+  be issued behind a proxy, so `api` uses a 15-year Cloudflare Origin CA
+  certificate (uploaded to the Container Apps environment as
+  `api-cloudflare-origin`) and SSL Full (strict). Binding checks the CNAME, so the
+  script briefly turns the proxy off while it rebinds after each `aspire deploy`.
+  That deploy drops the binding, so `api.adamratzman.com` returns 404 for a minute
+  or two on every deploy.
+- **Rate limit:** the free plan's one rule, on paths containing `/api/spotify/`,
+  30 requests per 10 seconds per IP per data center, then a 10-second block.
+- **Bot Fight Mode:** on for the whole zone. It can't be skipped for specific
+  traffic, so anything automated that should reach the site needs to look like a
+  browser.
+- **Zone SSL setting:** untouched. The SSL modes above are per-host
+  configuration rules, so other records in the zone keep their behavior.
+
+Once Cloudflare is set up, the script refuses to deploy without the token,
+because the frontend would point at a hostname `api` no longer accepts browsers
+on.
 
 ### The activity service
 
