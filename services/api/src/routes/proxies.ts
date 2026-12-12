@@ -6,7 +6,6 @@ const allowedBackendPaths = new Set([
   'latest-komoot-tours-by-month',
 ]);
 const komootRoutePrefix = '/api/komoot';
-const kingCountyVehicleLocationsUrl = 'https://s3.amazonaws.com/kcm-alerts-realtime-prod/vehiclepositions_enhanced.json';
 
 type ProxyQuerystring = Record<string, string | string[] | undefined>;
 
@@ -120,13 +119,4 @@ export function registerProxyRoutes(
   void app.all<{ Querystring: ProxyQuerystring }>(`${komootRoutePrefix}/*`, async (request, reply) => (
     handleKomootRequest(request, reply, dependencies)
   ));
-
-  void app.all('/api/king-county-transit/getVehicleLocations', async (_request, reply) => {
-    const response = await dependencies.fetch(
-      kingCountyVehicleLocationsUrl,
-      { headers: { accept: 'application/json' } },
-    );
-
-    return sendUpstreamResponse(reply, response);
-  });
 }
