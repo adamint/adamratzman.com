@@ -139,10 +139,17 @@ if $USE_CLOUDFLARE; then
   step "Configuring Cloudflare zone $CF_ZONE_NAME"
   CF_ZONE_ID=$(cf GET "/zones?name=$CF_ZONE_NAME" | jq -r '.result[0].id // empty')
   [[ -n "$CF_ZONE_ID" ]] || die "the token can't see zone $CF_ZONE_NAME"
-  # Static Web Apps certificates come from DigiCert. A CAA record that doesn't allow it
-  # would leave both domains stuck validating.
+  # Static Web Apps certificates come from DigiCert. Even with no CAA records at all,
+  # its TXT validation sat at Validating for 8+ hours and went through within minutes
+  # of adding an explicit DigiCert CAA record (a known Static Web Apps issue).
+  # Cloudflare adds CAA records for its own CAs once any exist, so this doesn't affect
+  # its edge certificates.
   caa=$(cf GET "/zones/$CF_ZONE_ID/dns_records?type=CAA&per_page=100" | jq -r '.result[].content')
-  if [[ -n "$caa" && "$caa" != *digicert.com* ]]; then
+  if [[ -z "$caa" ]]; then
+    cf POST "/zones/$CF_ZONE_ID/dns_records" "$(jq -nc --arg n "$CF_ZONE_NAME" \
+      '{type: "CAA", name: $n, data: {flags: 0, tag: "issue", value: "digicert.com"}, ttl: 1}')" >/dev/null
+    echo "  CAA $CF_ZONE_NAME issue digicert.com"
+  elif [[ "$caa" != *digicert.com* ]]; then
     die "CAA records don't allow digicert.com, which Static Web Apps needs: $caa"
   fi
 

@@ -208,6 +208,10 @@ Edit.
 - **Bot Fight Mode:** on for the whole zone. It can't be skipped for specific
   traffic, so anything automated that should reach the site needs to look like a
   browser.
+- **CAA:** an explicit `0 issue "digicert.com"` record at the apex. Static Web
+  Apps sat at Validating for 8+ hours without one, even with the TXT records
+  resolving, and validated within minutes of adding it. Cloudflare adds CAA records
+  for its own CAs automatically, so its edge certificates aren't affected.
 - **Zone SSL setting:** untouched. The SSL modes above are per-host
   configuration rules, so other records in the zone keep their behavior.
 
