@@ -53,7 +53,7 @@ below is exported, then:
    Mode (see [Cloudflare](#cloudflare)).
 2. Creates the Static Web App if it's missing.
 3. Runs `aspire deploy`.
-4. Caps `api` at one replica.
+4. Caps `api` and `activity` at one replica each.
 5. With the token, rebinds `api.adamratzman.com` to `api` and limits `api`'s
    ingress to Cloudflare's IP ranges. `aspire deploy` drops both, so like the
    replica cap they're reapplied on every run.
@@ -128,11 +128,12 @@ az containerapp revision restart -n api -g personal-site-rg \
 ```
 
 `api` scales to zero, but the TypeScript AppHost can only set `minReplicas`, so
-every deploy resets the ceiling to the Container Apps default of 10. The script
-puts it back to one after each `aspire deploy`:
+every deploy resets the ceiling to the Container Apps default of 10, for
+`activity` too. The script puts both back to one after each `aspire deploy`:
 
 ```sh
 az containerapp update -n api -g personal-site-rg --min-replicas 0 --max-replicas 1
+az containerapp update -n activity -g personal-site-rg --max-replicas 1
 ```
 
 ### Frontend

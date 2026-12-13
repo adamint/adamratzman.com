@@ -204,12 +204,17 @@ aspire deploy --non-interactive
 
 # The TypeScript AppHost can only set minReplicas, so every deploy resets the
 # ceiling to 10. This must run after every aspire deploy.
-step "Capping api at $API_MAX_REPLICAS replica(s)"
+step "Capping api at $API_MAX_REPLICAS replica(s) and activity at 1"
 az containerapp update -n api -g "$RESOURCE_GROUP" \
   --min-replicas 0 --max-replicas "$API_MAX_REPLICAS" -o none
 scale=$(az containerapp show -n api -g "$RESOURCE_GROUP" \
   --query "properties.template.scale.[minReplicas,maxReplicas]" -o tsv | tr '\t\n' '  ')
 echo "api min/max replicas: $scale"
+# activity gets the same reset. Its minimum stays as Aspire deployed it.
+az containerapp update -n activity -g "$RESOURCE_GROUP" --max-replicas 1 -o none
+scale=$(az containerapp show -n activity -g "$RESOURCE_GROUP" \
+  --query "properties.template.scale.[minReplicas,maxReplicas]" -o tsv | tr '\t\n' '  ')
+echo "activity min/max replicas: $scale"
 
 API_FQDN=$(az containerapp show -n api -g "$RESOURCE_GROUP" \
   --query properties.configuration.ingress.fqdn -o tsv)
