@@ -293,8 +293,9 @@ VITE_API_BASE_URL="$API_BASE_URL" npm run build:web
 step "Deploying the frontend to Static Web Apps"
 SWA_TOKEN=$(az staticwebapp secrets list -n "$SWA_NAME" -g "$RESOURCE_GROUP" \
   --query properties.apiKey -o tsv)
-npx --yes @azure/static-web-apps-cli deploy apps/web/dist \
-  --deployment-token "$SWA_TOKEN" --env production
+# Passed through the environment: on the command line, npm echoes it into the log.
+SWA_CLI_DEPLOYMENT_TOKEN="$SWA_TOKEN" npx --yes @azure/static-web-apps-cli deploy apps/web/dist \
+  --env production
 
 step "Smoke checking"
 browser_ua='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131 Safari/537.36'

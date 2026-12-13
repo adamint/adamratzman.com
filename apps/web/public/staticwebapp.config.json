@@ -1,20 +1,28 @@
 {
   "navigationFallback": {
     "rewrite": "/index.html",
-    "exclude": ["/assets/*", "/fsi/*", "/*.{png,jpg,svg,ico,txt,csv,json}"]
+    "exclude": [
+      "/assets/*",
+      "/fsi/*",
+      "/*.{png,jpg,svg,ico,txt,csv,json}"
+    ]
   },
   "routes": [
     {
       "route": "/projects/spotify",
-      "rewrite": "/gone.html",
       "statusCode": 410,
-      "headers": { "X-Robots-Tag": "noindex", "Cache-Control": "public, max-age=86400" }
+      "headers": {
+        "X-Robots-Tag": "noindex",
+        "Cache-Control": "public, max-age=86400"
+      }
     },
     {
       "route": "/projects/spotify/*",
-      "rewrite": "/gone.html",
       "statusCode": 410,
-      "headers": { "X-Robots-Tag": "noindex", "Cache-Control": "public, max-age=86400" }
+      "headers": {
+        "X-Robots-Tag": "noindex",
+        "Cache-Control": "public, max-age=86400"
+      }
     },
     {
       "route": "/assets/*",

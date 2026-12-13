@@ -147,8 +147,8 @@ can't proxy `/api` to a container, so the build bakes in `api`'s own hostname,
 VITE_API_BASE_URL="https://api.adamratzman.com" npm run build:web
 SWA_TOKEN=$(az staticwebapp secrets list -n adamratzman-web -g personal-site-rg \
   --query properties.apiKey -o tsv)
-npx @azure/static-web-apps-cli deploy apps/web/dist \
-  --deployment-token "$SWA_TOKEN" --env production
+SWA_CLI_DEPLOYMENT_TOKEN="$SWA_TOKEN" npx @azure/static-web-apps-cli deploy apps/web/dist \
+  --env production
 ```
 
 Leave `VITE_API_BASE_URL` unset in dev. The Vite dev server proxies `/api` to
@@ -161,7 +161,7 @@ each other without end, and in one 30-day window ~2.9M requests (mostly
 Applebot, Reflectionbot, and a distributed scraper with browser user agents) ran
 the `web` container up to $112. It's gone now:
 
-- Every `/projects/spotify` URL returns a static 410 Gone page straight from
+- Every `/projects/spotify` URL returns 410 Gone straight from
   Static Web Apps (`apps/web/public/staticwebapp.config.json`), so crawlers drop
   them without waking `api`. `api` has no Spotify endpoints left.
 - `robots.txt` still disallows `/projects/spotify/` and `/api/`.
