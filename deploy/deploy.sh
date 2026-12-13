@@ -403,7 +403,10 @@ if $DELETE_OLD_WEB; then
   # The old site serves a robots.txt without the Spotify rule, so this proves each
   # domain has moved before the old app goes away.
   for host in "$WWW_DOMAIN" "$APEX_DOMAIN"; do
-    served=$(curl -s -A "$browser_ua" "https://$host/robots.txt")
+    # A Page Rule redirects www to the apex root (dropping the path), so check
+    # robots.txt wherever the host ends up.
+    landed=$(curl -sL -o /dev/null -w '%{url_effective}' -A "$browser_ua" "https://$host/")
+    served=$(curl -sL -A "$browser_ua" "${landed%/}/robots.txt")
     [[ "$served" == *"Disallow: /projects/spotify/"* ]] \
       || die "$host isn't serving the new site yet; not deleting the old web app"
   done
