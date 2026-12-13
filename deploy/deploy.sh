@@ -171,9 +171,11 @@ if $USE_CLOUDFLARE; then
     ratelimit: {characteristics: ["cf.colo.id", "ip.src"], period: 10,
       requests_per_period: 30, mitigation_timeout: 10}}')"
 
-  # Challenges requests that look automated. Verified search crawlers still get through,
-  # which is what robots.txt and the noindex headers are for.
-  cf PUT "/zones/$CF_ZONE_ID/bot_management" '{"fight_mode":true}' >/dev/null
+  # Challenges requests that look automated. Verified search crawlers still get
+  # through, which is what robots.txt and the noindex headers are for. The API rejects
+  # fight_mode without enable_js (JavaScript detections), which the dashboard turns
+  # on with it.
+  cf PUT "/zones/$CF_ZONE_ID/bot_management" '{"fight_mode":true,"enable_js":true}' >/dev/null
   echo "  Bot Fight Mode on"
 fi
 
