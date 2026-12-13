@@ -166,7 +166,7 @@ if $USE_CLOUDFLARE; then
   # in 10 seconds only trips on bursts.
   cf_rule http_ratelimit "$(jq -nc '{
     ref: "adamratzman_api_ratelimit", description: "Rate limit /api/",
-    expression: "(starts_with(http.request.uri.path, \"/api/\"))",
+    expression: "(http.request.uri.path contains \"/api/\")",
     action: "block",
     ratelimit: {characteristics: ["cf.colo.id", "ip.src"], period: 10,
       requests_per_period: 30, mitigation_timeout: 10}}')"

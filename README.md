@@ -184,7 +184,7 @@ the script adds. `activity` stays internal and is reached only through `api`'s
 DNS for `adamratzman.com` is on Cloudflare (free plan). With
 `CLOUDFLARE_API_TOKEN` exported, `deploy/deploy.sh` manages everything there. The
 token needs these permissions on the `adamratzman.com` zone: Zone Read, DNS Edit,
-Config Rules Edit, Zone WAF Edit, Bot Management Edit, and SSL and Certificates
+Config Settings Edit, Zone WAF Edit, Bot Management Edit, and SSL and Certificates
 Edit.
 
 - **Site (apex and `www`):** proxied CNAMEs to the Static Web Apps default
